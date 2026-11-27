@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import sys
 from pathlib import Path
@@ -35,6 +36,12 @@ class Bot(commands.Bot):
         self.llm: ChatBackend | None = None
         # The model serves one request at a time; replies and collation share it.
         self.llm_lock = asyncio.Lock()
+        # Replies outrank background work: reply_wanted is set while any reply
+        # is waiting for or using the model, replies_idle while none is.
+        self._replies_pending = 0
+        self.reply_wanted = asyncio.Event()
+        self.replies_idle = asyncio.Event()
+        self.replies_idle.set()
         self._llama_server: LlamaServer | None = None
 
         # Message content is the only privileged intent the bot needs.
@@ -50,6 +57,20 @@ class Bot(commands.Bot):
     @staticmethod
     def _id_set(name: str) -> set[int]:
         return {int(x) for x in config(name, default="", cast=Csv()) if x}
+
+    @contextlib.contextmanager
+    def reply_priority(self):
+        """Hold this while generating a reply, so background model work steps aside."""
+        self._replies_pending += 1
+        self.reply_wanted.set()
+        self.replies_idle.clear()
+        try:
+            yield
+        finally:
+            self._replies_pending -= 1
+            if not self._replies_pending:
+                self.reply_wanted.clear()
+                self.replies_idle.set()
 
     def is_excluded(self, channel) -> bool:
         """True for an excluded channel or thread, or anything inside an excluded one."""

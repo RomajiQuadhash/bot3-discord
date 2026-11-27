@@ -140,6 +140,26 @@ class Collation(commands.Cog):
         messages.sort(key=lambda m: m.id)
         return messages, newest
 
+    async def _ingest_politely(self, chunk: list[SourceMessage], kind: str) -> dict[str, int]:
+        """Process one batch, giving way whenever a roleplay reply wants the model.
+
+        A batch can take minutes on slow hardware. If a reply comes due meanwhile,
+        the batch is abandoned (its checkpoint is not yet saved) and redone after.
+        """
+        while True:
+            await self.bot.replies_idle.wait()
+            async with self.bot.llm_lock:
+                work = asyncio.create_task(self.collator.ingest(chunk, kind))
+                interrupt = asyncio.create_task(self.bot.reply_wanted.wait())
+                await asyncio.wait({work, interrupt}, return_when=asyncio.FIRST_COMPLETED)
+                interrupt.cancel()
+                if work.done():
+                    return work.result()
+                # Dropping the request makes llama-server stop generating.
+                work.cancel()
+                await asyncio.gather(work, return_exceptions=True)
+            self.logger.info("Paused note-taking to let a reply through")
+
     # --- the run ------------------------------------------------------------
     async def run(self) -> str:
         if self._running.locked():
@@ -162,10 +182,7 @@ class Collation(commands.Cog):
                             continue
                         totals["sources"] += 1
                         for chunk in chunk_messages(messages, self.cfg.chunk_chars):
-                            # Take the model only for one batch at a time, so
-                            # roleplay replies can slot in between batches.
-                            async with self.bot.llm_lock:
-                                added = await self.collator.ingest(chunk, kind)
+                            added = await self._ingest_politely(chunk, kind)
                             self.collator.save_checkpoint(source.id, chunk[-1].id)
                             totals["messages"] += len(chunk)
                             totals["characters"] += added["characters"]

@@ -7,6 +7,7 @@ rp.cast), and replies in that character's voice.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 
@@ -149,7 +150,7 @@ class Roleplay(commands.GroupCog, name="rp"):
     async def _reply(self, channel: discord.abc.Messageable) -> None:
         settings = self.docs.channel(channel.id)
         rp = self.cfg.rp
-        async with self.bot.llm_lock:
+        async with contextlib.AsyncExitStack() as held:
             history = await self._scene_history(channel)
             mentioned, replied_to = self._trigger.pop(channel.id, (False, ""))
             casting = decide(
@@ -168,6 +169,11 @@ class Roleplay(commands.GroupCog, name="rp"):
             if not casting.reply:
                 self.logger.info(f"Staying quiet: {casting.reason}")
                 return
+
+            # Only now is the model needed. Announce the reply first, so that
+            # background note-taking gives up the model, then wait for it.
+            held.enter_context(self.bot.reply_priority())
+            await held.enter_async_context(self.bot.llm_lock)
 
             # The likely speaker gets a full sheet; the rest of the cast, a short one.
             cast = {
