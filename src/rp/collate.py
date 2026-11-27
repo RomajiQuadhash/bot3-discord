@@ -54,8 +54,12 @@ Rules:
 - Each fact is one complete sentence that makes sense on its own and names who or what it is about.
 - Keep specifics: appearance, personality, way of speaking, abilities and limits, relationships, \
 history, possessions, and which outside story a character is a copy of.
-- World facts cover places, rules of the setting, factions, technology and past events.
-- Use each character's full name as written. Do not invent anything that is not in the text.
+- World facts cover places, rules of the setting, factions, technology and past events, and \
+only when the text states them about the world itself. What a character believes, or the story \
+a character comes from, is a fact about that character, not about the world.
+- Use each character's full name as written.
+- State only what the text says. Do not infer, interpret or guess: no "suggesting", "implying", \
+"likely", "presumably". If the text does not say it, leave it out.
 - Lines marked [player] were posted by a person; the poster is not a character. Lines marked \
 [character] were posted in the voice of the named character.
 - Answer with JSON only: {"characters": [{"name": "...", "facts": ["..."]}], "world": ["..."]}"""
@@ -136,20 +140,47 @@ def _tokens(fact: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", fact.lower()))
 
 
+_STOPWORDS = {
+    "a", "an", "the", "of", "to", "in", "on", "at", "for", "and", "or", "is", "are", "was",
+    "were", "has", "have", "had", "be", "been", "by", "with", "as", "that", "this", "it", "its",
+    "his", "her", "their", "they", "them", "he", "she", "who", "which", "s", "from", "into",
+}
+# A model that was told to report only what the text says still tacks guesses
+# onto facts. Cut the guess off; drop the fact if nothing solid is left.
+_SPECULATION = re.compile(
+    r"[,;]?\s*\b(suggesting|implying|indicating|hinting|presumably|possibly|perhaps|likely|"
+    r"which (suggests|implies|indicates|may|might|could)|(may|might|could) (be|indicate|suggest))\b.*",
+    re.IGNORECASE,
+)
+
+
+def _content_words(fact: str) -> set[str]:
+    return _tokens(fact) - _STOPWORDS
+
+
+def clean_fact(fact: str) -> str:
+    """Normalise whitespace and strip a trailing guess from a fact."""
+    return _SPECULATION.sub("", " ".join(str(fact).split())).strip(" ,;")
+
+
 def merge_facts(existing: list[str], new: list[str]) -> tuple[list[str], int]:
-    """Append facts that are not already present, exactly or nearly."""
+    """Append facts that are not already present, exactly or nearly.
+
+    Two facts count as the same when most of the content words of the shorter
+    one appear in the other, which catches rewordings of one statement.
+    """
     merged = list(existing)
-    seen = [_tokens(f) for f in merged]
+    seen = [_content_words(f) for f in merged]
     added = 0
     for fact in new:
-        fact = " ".join(fact.split())
-        tokens = _tokens(fact)
-        if len(tokens) < 3:
+        fact = clean_fact(fact)
+        words = _content_words(fact)
+        if len(words) < 3:
             continue
-        if any(len(tokens & s) / len(tokens | s) >= 0.8 for s in seen):
+        if any(len(words & s) / min(len(words), len(s)) >= 0.75 for s in seen if s):
             continue
         merged.append(fact)
-        seen.append(tokens)
+        seen.append(words)
         added += 1
     return merged, added
 
