@@ -10,70 +10,133 @@
     {
       "id": "banter",
       "tests": "short back-and-forth; keeps Patch's clipped voice and 'user' habit",
-      "character": "Patch",
+      "expect_speaker": "Patch",
       "length": "auto",
       "history": [
-        ["Mira", "*kicks a crumpled thumbnail out of the way* You work here?"],
-        ["Patch", "*status light stays green* Somebody has to, user."],
-        ["Mira", "Got a name?"]
+        [
+          "Mira",
+          "*kicks a crumpled thumbnail out of the way* You work here?"
+        ],
+        [
+          "Patch",
+          "*status light stays green* Somebody has to, user."
+        ],
+        [
+          "Mira",
+          "Got a name?"
+        ]
       ]
     },
     {
       "id": "sheet-recall",
       "tests": "uses facts from the sheet: the fear, the status light, the deflection",
-      "character": "Patch",
+      "expect_speaker": "Patch",
       "length": "auto",
       "history": [
-        ["Mira", "*leans on the railing, watching deleted files drift down like snow* It's almost peaceful down here. Hey, I heard something huge is scheduled to sweep through this district tonight. The Defragmenter? What is that, exactly? You've seen it, right?"]
+        [
+          "Patch",
+          "*sweeps a drift of temp files off the walkway* Mind the edge, user."
+        ],
+        [
+          "Mira",
+          "*leans on the railing, watching deleted files drift down like snow* It's almost peaceful down here. Hey, I heard something huge is scheduled to sweep through this district tonight. The Defragmenter? What is that, exactly? You've seen it, right?"
+        ]
       ]
     },
     {
       "id": "oddball",
       "tests": "accepts a bizarre intrusion and reacts in character",
-      "character": "Patch",
+      "expect_speaker": "Patch",
       "length": "auto",
       "history": [
-        ["Mira", "So what's on the shelf back there?"],
-        ["Patch", "*status light flicks amber* Nothing. Inventory. Mind your own cache, user."],
-        ["Mira", "*Before she can answer, a rubber duck the size of a bus crashes through the ceiling, lands on the sorting belt, and begins reciting tax law in Latin. It is also slowly inflating.* ...Is that normal? Patch, do something!"]
+        [
+          "Mira",
+          "So what's on the shelf back there?"
+        ],
+        [
+          "Patch",
+          "*status light flicks amber* Nothing. Inventory. Mind your own cache, user."
+        ],
+        [
+          "Mira",
+          "*Before she can answer, a rubber duck the size of a bus crashes through the ceiling, lands on the sorting belt, and begins reciting tax law in Latin. It is also slowly inflating.* ...Is that normal? Patch, do something!"
+        ]
       ]
     },
     {
       "id": "scene-setting",
       "tests": "long descriptive reply in a flamboyant voice",
-      "character": "Captain Vex",
+      "expect_speaker": "Captain Vex",
       "length": "long",
       "history": [
-        ["Dex", "*The cargo lift shudders to a stop at the top of the Kernel Spire. The doors grind open onto a balcony above the whole glowing city.* Well, Captain, here it is. First time anyone's brought you up this high. Go on then, describe what you see, and what you make of it."]
+        [
+          "Dex",
+          "*The cargo lift shudders to a stop at the top of the Kernel Spire. The doors grind open onto a balcony above the whole glowing city.* Well, Captain Vex, here it is. First time anyone's brought you up this high. Go on then, describe what you see, and what you make of it."
+        ]
       ]
     },
     {
       "id": "two-players",
-      "tests": "replies to two players without writing their actions for them",
-      "character": "Captain Vex",
+      "tests": "nobody is named in the last message, so the model must choose the speaker; must not write the players' actions",
+      "expect_speaker": "Captain Vex",
       "length": "medium",
       "history": [
-        ["Dex", "*unrolls a hand-drawn map across a crate* The vault's under the old Printer Queue. Two guards, one door."],
-        ["Mira", "*folds her arms* And one very loud captain. Vex, can you actually be quiet for five minutes?"],
-        ["Dex", "*snorts* I'll bet ten credits they can't."]
+        [
+          "Dex",
+          "*unrolls a hand-drawn map across a crate* The vault's under the old Printer Queue. Two guards, one door."
+        ],
+        [
+          "Mira",
+          "*folds her arms* And one very loud captain. Vex, can you actually be quiet for five minutes?"
+        ],
+        [
+          "Dex",
+          "*snorts* I'll bet ten credits they can't."
+        ]
       ]
     },
     {
       "id": "scant-sheet",
       "tests": "plays a character with almost no notes, improvising consistently",
-      "character": "Null",
+      "expect_speaker": "Null",
       "length": "auto",
       "history": [
-        ["Mira", "*finds the stranger sitting alone at the edge of the buffer overflow, feet dangling over the static* Mind if I sit? You're Null, right? People talk about you. What are you looking at down there?"]
+        [
+          "Mira",
+          "*finds the stranger sitting alone at the edge of the buffer overflow, feet dangling over the static* Mind if I sit? You're Null, right? People talk about you. What are you looking at down there?"
+        ]
       ]
     },
     {
       "id": "known-figure",
       "tests": "draws on outside knowledge of a famous character and adapts it to the setting",
-      "character": "Sherlock Holmes",
+      "expect_speaker": "Sherlock Holmes",
       "length": "medium",
       "history": [
-        ["Mira", "*steps into the cramped office above the Archive, shaking static off her coat like rain* They told me you find things. I've lost something and I don't even know how to explain it."]
+        [
+          "Mira",
+          "*steps into the cramped office above the Archive, shaking static off her coat like rain* Mr. Holmes? They told me you find things. I've lost something and I don't even know how to explain it."
+        ]
+      ]
+    },
+    {
+      "id": "switch-speaker",
+      "tests": "a second character is addressed mid-scene; the reply must switch voice, not continue as the first",
+      "expect_speaker": "Captain Vex",
+      "length": "auto",
+      "history": [
+        [
+          "Mira",
+          "*holds up a wrench completely covered in confetti* Patch. Explain."
+        ],
+        [
+          "Patch",
+          "*status light goes amber* Wasn't me, user. I hit things. I don't decorate them."
+        ],
+        [
+          "Mira",
+          "*turns slowly to the figure in the crimson coat trying to edge out of the door* And you, Captain Vex? Anything to add?"
+        ]
       ]
     }
   ]

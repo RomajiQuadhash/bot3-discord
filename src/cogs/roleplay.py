@@ -1,4 +1,9 @@
-"""Roleplay in the configured channels as a character from the docs folder."""
+"""Roleplay in the configured channels, voicing characters from the docs folder.
+
+The bot is not told who to play. For each message it reads the recent scene,
+decides whether it is being spoken to and which character should answer (see
+rp.cast), and replies in that character's voice.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -9,13 +14,14 @@ import discord
 from discord import Interaction, app_commands
 from discord.ext import commands
 
-from rp.docs import ChannelSettings, DocsStore
+from rp.cast import NARRATOR, decide, mention_position
+from rp.docs import DocsStore
 from rp.length import ORDER, plan_length, trim_to_sentence
 from rp.prompt import (
     SceneMessage,
     build_messages,
     build_system_prompt,
-    clean_reply,
+    split_speaker,
     stop_sequences,
 )
 from services.llm import GenParams
@@ -23,10 +29,13 @@ from settings import resolve_path
 
 LENGTH_CHOICES = [app_commands.Choice(name=m, value=m) for m in ["auto", *ORDER]]
 RESPOND_CHOICES = [
-    app_commands.Choice(name="when addressed (mention, reply or name)", value="addressed"),
-    app_commands.Choice(name="to every message", value="always"),
+    app_commands.Choice(name="conversational: when addressed, and to keep a chat going", value="conversational"),
+    app_commands.Choice(name="addressed: only when mentioned, replied to or named", value="addressed"),
+    app_commands.Choice(name="always: to every message", value="always"),
+    app_commands.Choice(name="off: stay silent here", value="off"),
 ]
 DISCORD_LIMIT = 2000
+_NAME_HEADER = re.compile(r"\A\*\*(.{1,60}?)\*\*\n")
 
 
 class Roleplay(commands.GroupCog, name="rp"):
@@ -36,23 +45,38 @@ class Roleplay(commands.GroupCog, name="rp"):
         self.docs = DocsStore(resolve_path(self.cfg.paths.docs_dir))
         self.logger = logging.getLogger(__name__)
         self._waiting: dict[int, asyncio.Task] = {}
+        # Messages seen in a channel since the bot last spoke there.
+        self._since_bot: dict[int, int] = {}
+        # How the pending reply in a channel was triggered: (mentioned, replied-to character).
+        self._trigger: dict[int, tuple[bool, str]] = {}
 
-    # --- deciding whether to reply ------------------------------------------
+    # --- deciding whether to look closer -------------------------------------
     def _in_scope(self, channel: discord.abc.Messageable) -> bool:
         ids = self.bot.rp_channel_ids
         return channel.id in ids or getattr(channel, "parent_id", None) in ids
 
-    def _addressed(self, message: discord.Message, settings: ChannelSettings) -> bool:
-        if settings.respond == "always":
-            return True
-        if self.bot.user in message.mentions:
-            return True
+    def _replied_character(self, message: discord.Message) -> str:
+        """The character behind the bot message this message replies to, if any."""
         ref = message.reference.resolved if message.reference else None
         if isinstance(ref, discord.Message) and ref.author.id == self.bot.user.id:
+            return self._voice_and_text(ref)[0]
+        return ""
+
+    def _worth_a_look(self, message: discord.Message, respond: str, pinned: str) -> bool:
+        """A cheap first filter; rp.cast.decide makes the real call on the full scene."""
+        if respond == "off":
+            return False
+        if respond == "always" or self.bot.user in message.mentions:
             return True
-        names = {settings.character, settings.character.split()[0]}
-        return any(
-            re.search(rf"\b{re.escape(n)}\b", message.content, re.IGNORECASE) for n in names if n
+        if self._replied_character(message):
+            return True
+        names = self.docs.character_names() + ([pinned] if pinned else [])
+        if any(mention_position(name, message.content) >= 0 for name in names):
+            return True
+        since = self._since_bot.get(message.channel.id)
+        # Unknown after a restart: let the scene itself decide.
+        return respond == "conversational" and (
+            since is None or since < self.cfg.rp.sticky_messages
         )
 
     @commands.Cog.listener()
@@ -66,18 +90,27 @@ class Roleplay(commands.GroupCog, name="rp"):
             return
         if not self._in_scope(message.channel):
             return
-        settings = self.docs.channel(message.channel.id)
-        if not settings.character or not self._addressed(message, settings):
+        channel_id = message.channel.id
+        settings = self.docs.channel(channel_id)
+        look = self._worth_a_look(message, settings.respond, settings.character)
+        if channel_id in self._since_bot:
+            self._since_bot[channel_id] += 1
+        if not look:
             return
 
+        mentioned, replied = self._trigger.get(channel_id, (False, ""))
+        self._trigger[channel_id] = (
+            mentioned or self.bot.user in message.mentions,
+            self._replied_character(message) or replied,
+        )
         # Debounce: proxy tools delete and repost messages, and players often
         # send a burst. Wait briefly, then answer the scene as it stands.
         # Only a reply that is still waiting is replaced; one already being
         # generated finishes, and the newer message gets its own reply after.
-        waiting = self._waiting.pop(message.channel.id, None)
+        waiting = self._waiting.pop(channel_id, None)
         if waiting and not waiting.done():
             waiting.cancel()
-        self._waiting[message.channel.id] = asyncio.create_task(self._reply_soon(message.channel))
+        self._waiting[channel_id] = asyncio.create_task(self._reply_soon(message.channel))
 
     async def _reply_soon(self, channel: discord.abc.Messageable) -> None:
         await asyncio.sleep(self.cfg.rp.debounce_seconds)
@@ -87,128 +120,164 @@ class Roleplay(commands.GroupCog, name="rp"):
         except Exception:
             self.logger.exception("Failed to generate a reply")
 
-    # --- generating ---------------------------------------------------------
+    # --- reading the scene ---------------------------------------------------
+    def _voice_and_text(self, msg: discord.Message) -> tuple[str, str]:
+        """Which character one of the bot's own messages was, and its text."""
+        text = msg.clean_content
+        header = _NAME_HEADER.match(text)
+        if header:
+            text = text[header.end():]
+        voice = self.docs.voice_of(msg.id) or (header.group(1) if header else "") or NARRATOR
+        return voice, text
+
     async def _scene_history(self, channel: discord.abc.Messageable) -> list[SceneMessage]:
         history: list[SceneMessage] = []
         async for msg in channel.history(limit=self.cfg.rp.history_messages):
             if not msg.content:
                 continue
-            is_bot = msg.author.id == self.bot.user.id
-            if msg.author.bot and not is_bot and msg.webhook_id is None:
+            if msg.author.id == self.bot.user.id:
+                voice, text = self._voice_and_text(msg)
+                # Consecutive chunks of one long reply read as a single turn.
+                history.append(SceneMessage(voice, text, True))
+            elif msg.author.bot and msg.webhook_id is None:
                 continue
-            history.append(SceneMessage(msg.author.display_name, msg.clean_content, is_bot))
+            else:
+                history.append(SceneMessage(msg.author.display_name, msg.clean_content, False))
         history.reverse()
         return history
 
-    def _others_present(self, character: str, history: list[SceneMessage]) -> dict[str, str]:
-        scene_text = " ".join(f"{m.author} {m.text}" for m in history if not m.is_bot).lower()
-        present: dict[str, str] = {}
-        for name in self.docs.character_names():
-            if name.lower() == character.lower() or name.lower() not in scene_text:
-                continue
-            present[name] = self.docs.character_sheet(name, self.cfg.rp.other_sheet_chars)
-            if len(present) >= self.cfg.rp.max_other_characters:
-                break
-        return present
-
+    # --- generating ----------------------------------------------------------
     async def _reply(self, channel: discord.abc.Messageable) -> None:
         settings = self.docs.channel(channel.id)
-        character = settings.character
-        async with self.bot.llm_lock, channel.typing():
+        rp = self.cfg.rp
+        async with self.bot.llm_lock:
             history = await self._scene_history(channel)
-            partner_texts = [m.text for m in history if not m.is_bot]
-            system = build_system_prompt(
-                character,
-                self.docs.character_sheet(character, self.cfg.rp.sheet_chars),
-                self.docs.premise(),
-                self.docs.world(self.cfg.rp.world_chars),
-                self._others_present(character, history),
+            mentioned, replied_to = self._trigger.pop(channel.id, (False, ""))
+            casting = decide(
+                history,
+                self.docs.character_names(),
+                respond=settings.respond,
+                pinned=settings.character,
+                mentioned=mentioned,
+                replied_to=replied_to,
+                sticky_messages=rp.sticky_messages,
+                max_cast=rp.max_cast,
             )
+            # Sync the cheap counter with what the scene actually shows.
+            bot_turns = [n for n, m in enumerate(history) if m.is_bot]
+            self._since_bot[channel.id] = len(history) - 1 - bot_turns[-1] if bot_turns else 99
+            if not casting.reply:
+                self.logger.info(f"Staying quiet: {casting.reason}")
+                return
+
+            # The likely speaker gets a full sheet; the rest of the cast, a short one.
+            cast = {
+                name: self.docs.character_sheet(name, rp.sheet_chars if i == 0 else rp.other_sheet_chars)
+                for i, name in enumerate(casting.cast)
+            }
+            system = build_system_prompt(
+                cast, casting.players, self.docs.premise(), self.docs.world(rp.world_chars)
+            )
+            partner_texts = [m.text for m in history if not m.is_bot]
             # Plan once to see the prompt, ask how much can be written in the
             # time left after reading it, then plan again within that budget.
             ctx_size = self.cfg.llama.ctx_size
             draft = build_messages(
-                system, character, history, plan_length(settings.length, partner_texts), ctx_size
+                system, history, plan_length(settings.length, partner_texts), casting.lead, ctx_size
             )
             budget = self.bot.llm.pace.budget_tokens(draft, self.cfg.llm.max_seconds)
             if budget is not None:
                 # When reading a fresh prompt eats the whole budget, a late
                 # reply of usable size beats a late fragment.
-                budget = max(budget, self.cfg.rp.min_reply_tokens)
+                budget = max(budget, rp.min_reply_tokens)
             plan = plan_length(settings.length, partner_texts, budget)
-            messages = build_messages(system, character, history, plan, ctx_size)
+            messages = build_messages(system, history, plan, casting.lead, ctx_size)
             sampling = self.cfg.sampling
-            result = await self.bot.llm.chat(
-                messages,
-                GenParams(
-                    max_tokens=plan.max_tokens,
-                    temperature=sampling.temperature,
-                    top_p=sampling.top_p,
-                    min_p=sampling.min_p,
-                    repeat_penalty=sampling.repeat_penalty,
-                    stop=stop_sequences(history),
-                ),
-            )
+            stops = stop_sequences(casting.players, casting.cast, casting.lead)
+            async with channel.typing():
+                result = await self.bot.llm.chat(
+                    messages,
+                    GenParams(
+                        max_tokens=plan.max_tokens,
+                        temperature=sampling.temperature,
+                        top_p=sampling.top_p,
+                        min_p=sampling.min_p,
+                        repeat_penalty=sampling.repeat_penalty,
+                        stop=stops,
+                    ),
+                )
 
-        text = clean_reply(result.text, character)
+        # Enforce the stops here too, in case a backend ignored them.
+        raw = result.text
+        for stop in stops:
+            raw = raw.split(stop, 1)[0]
+        speaker, text = split_speaker(raw, casting.cast, casting.lead)
         if result.truncated:
             text = trim_to_sentence(text)
         if not text:
             self.logger.warning("Model returned an empty reply")
             return
 
-        for start in range(0, len(text), DISCORD_LIMIT):
-            await channel.send(text[start : start + DISCORD_LIMIT])
+        header = f"**{speaker}**\n" if rp.name_tag else ""
+        room = DISCORD_LIMIT - len(header)
+        for start in range(0, len(text), room):
+            sent = await channel.send(
+                header + text[start : start + room],
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            self.docs.record_voice(sent.id, speaker)
+        self._since_bot[channel.id] = 0
+
         if result.seconds > self.cfg.llm.max_seconds:
             self.logger.warning(
                 f"Reply took {result.seconds:.0f}s, over the {self.cfg.llm.max_seconds}s budget"
             )
         speed = f"{result.tokens_per_second:.1f} tok/s" if result.tokens_per_second else "n/a"
         self.docs.append_output(
-            character,
+            speaker,
             text,
-            f"{result.model} | {plan.mode} | {result.seconds:.1f}s | {speed} | "
-            f"{result.prompt_tokens}+{result.completion_tokens} tok",
+            f"{result.model} | cast: {casting.reason} | {plan.mode} | {result.seconds:.1f}s | "
+            f"{speed} | {result.prompt_tokens}+{result.completion_tokens} tok",
         )
 
-    # --- commands -----------------------------------------------------------
+    # --- commands ------------------------------------------------------------
     def _may_configure(self, i: Interaction) -> bool:
         return i.user.guild_permissions.manage_messages or i.user.id == self.bot.dev_id
+
+    async def _denied(self, i: Interaction) -> bool:
+        if self._may_configure(i):
+            return False
+        await i.response.send_message("-# You do not have permission to do that.", ephemeral=True)
+        return True
 
     async def _character_autocomplete(self, i: Interaction, current: str):
         names = [n for n in self.docs.character_names() if current.lower() in n.lower()]
         return [app_commands.Choice(name=n, value=n) for n in names[:25]]
 
-    @app_commands.command(description="Have the bot play a character in this channel.")
+    @app_commands.command(description="Optional: pin the bot to one character in this channel.")
     @app_commands.autocomplete(character=_character_autocomplete)
-    async def play(self, i: Interaction, character: str) -> None:
-        if not self._may_configure(i):
-            await i.response.send_message("-# You do not have permission to do that.", ephemeral=True)
-            return
-        if not self._in_scope(i.channel):
-            await i.response.send_message("-# This channel is not set up for roleplay.", ephemeral=True)
+    async def pin(self, i: Interaction, character: str) -> None:
+        if await self._denied(i):
             return
         settings = self.docs.channel(i.channel_id)
         settings.character = character.strip()
         self.docs.save_channel(i.channel_id, settings)
         known = "" if self.docs.character_sheet(character) else " No sheet on file, so I will improvise."
-        await i.response.send_message(f"-# Now playing **{settings.character}** here.{known}")
+        await i.response.send_message(f"-# Pinned to **{settings.character}** here.{known}")
 
-    @app_commands.command(description="Stop roleplaying in this channel.")
-    async def stop(self, i: Interaction) -> None:
-        if not self._may_configure(i):
-            await i.response.send_message("-# You do not have permission to do that.", ephemeral=True)
+    @app_commands.command(description="Go back to choosing the speaker from the scene.")
+    async def unpin(self, i: Interaction) -> None:
+        if await self._denied(i):
             return
         settings = self.docs.channel(i.channel_id)
         settings.character = ""
         self.docs.save_channel(i.channel_id, settings)
-        await i.response.send_message("-# Stopped roleplaying here.")
+        await i.response.send_message("-# No pinned character. I will work out who should speak.")
 
     @app_commands.command(description="Set how long replies are in this channel.")
     @app_commands.choices(mode=LENGTH_CHOICES)
     async def length(self, i: Interaction, mode: app_commands.Choice[str]) -> None:
-        if not self._may_configure(i):
-            await i.response.send_message("-# You do not have permission to do that.", ephemeral=True)
+        if await self._denied(i):
             return
         settings = self.docs.channel(i.channel_id)
         settings.length = mode.value
@@ -218,26 +287,21 @@ class Roleplay(commands.GroupCog, name="rp"):
     @app_commands.command(description="Set when the bot replies in this channel.")
     @app_commands.choices(mode=RESPOND_CHOICES)
     async def respond(self, i: Interaction, mode: app_commands.Choice[str]) -> None:
-        if not self._may_configure(i):
-            await i.response.send_message("-# You do not have permission to do that.", ephemeral=True)
+        if await self._denied(i):
             return
         settings = self.docs.channel(i.channel_id)
         settings.respond = mode.value
         self.docs.save_channel(i.channel_id, settings)
-        await i.response.send_message(f"-# I will reply {mode.name}.")
+        await i.response.send_message(f"-# Reply mode set to **{mode.value}**.")
 
     @app_commands.command(description="Show the roleplay setup for this channel.")
     async def status(self, i: Interaction) -> None:
         settings = self.docs.channel(i.channel_id)
         if not self._in_scope(i.channel):
             text = "This channel is not set up for roleplay."
-        elif not settings.character:
-            text = "No character set. Use `/rp play`."
         else:
-            text = (
-                f"Playing **{settings.character}** | length: {settings.length} | "
-                f"replies: {settings.respond}"
-            )
+            who = f"pinned to **{settings.character}**" if settings.character else "speaker chosen from the scene"
+            text = f"Replies: {settings.respond} | length: {settings.length} | {who}"
         await i.response.send_message(f"-# {text}", ephemeral=True)
 
     @app_commands.command(description="List the characters the bot has notes on.")

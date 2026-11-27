@@ -4,7 +4,8 @@ Layout under the docs folder (none of it is ever committed):
     premise.md            the setting in a few paragraphs
     world.md              collected world notes
     characters/<slug>.md  one sheet per character
-    state/channels.json   which character the bot plays where, and how
+    state/channels.json   per-channel reply mode, length and optional pinned character
+    state/voices.json     which character each recent bot message was spoken as
     output/rp_output.md   every reply the bot has written, for review
 """
 from __future__ import annotations
@@ -22,9 +23,11 @@ def slugify(name: str) -> str:
 
 @dataclass
 class ChannelSettings:
+    # Optional: pin the bot to one character here. Empty means it works out
+    # who should speak from the scene.
     character: str = ""
     length: str = "auto"
-    respond: str = "addressed"  # "addressed" or "always"
+    respond: str = "conversational"  # see rp.cast.decide for the modes
 
 
 class DocsStore:
@@ -72,6 +75,20 @@ class DocsStore:
         state = self._load_state()
         state[str(channel_id)] = asdict(settings)
         self._state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+
+    # --- which character each of the bot's messages was ---------------------
+    def _voices(self) -> dict[str, str]:
+        path = self.root / "state" / "voices.json"
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+    def voice_of(self, message_id: int) -> str:
+        return self._voices().get(str(message_id), "")
+
+    def record_voice(self, message_id: int, character: str, keep: int = 500) -> None:
+        voices = self._voices()
+        voices[str(message_id)] = character
+        trimmed = dict(list(voices.items())[-keep:])
+        (self.root / "state" / "voices.json").write_text(json.dumps(trimmed), encoding="utf-8")
 
     # --- output file ------------------------------------------------------
     def append_output(self, character: str, text: str, details: str) -> None:

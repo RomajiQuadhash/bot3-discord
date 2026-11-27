@@ -34,12 +34,13 @@ from types import SimpleNamespace
 BENCH_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BENCH_DIR.parent / "src"))
 
+from rp.cast import decide, same_character  # noqa: E402
 from rp.length import plan_length, trim_to_sentence  # noqa: E402
 from rp.prompt import (  # noqa: E402
     SceneMessage,
     build_messages,
     build_system_prompt,
-    clean_reply,
+    split_speaker,
     stop_sequences,
 )
 from services.llama_server import LlamaServer, LlamaServerConfig, LlamaServerError  # noqa: E402
@@ -88,19 +89,32 @@ async def run_model(model: dict, exe: Path, data: dict, settings, out) -> list[d
             f"{backend.pace.read_tps or 0:.0f} tok/s, writes {warm.tokens_per_second or 0:.1f} tok/s\n"
         )
 
+        known = list(data["characters"])
         for sc in data["scenarios"]:
-            character = sc["character"]
-            history = [SceneMessage(a, t, a == character) for a, t in sc["history"]]
+            history = [SceneMessage(a, t, a in known) for a, t in sc["history"]]
             partner_texts = [m.text for m in history if not m.is_bot]
-            system = build_system_prompt(character, data["characters"][character], data["premise"])
+            # Cast the scene exactly as the bot would: no one is told who to play.
+            casting = decide(
+                history,
+                known,
+                respond="always",
+                sticky_messages=settings.rp.sticky_messages,
+                max_cast=settings.rp.max_cast,
+            )
+            limits = (settings.rp.sheet_chars, settings.rp.other_sheet_chars)
+            cast = {
+                name: data["characters"][name][: limits[0] if i == 0 else limits[1]]
+                for i, name in enumerate(casting.cast)
+            }
+            system = build_system_prompt(cast, casting.players, data["premise"])
             draft = build_messages(
-                system, character, history, plan_length(sc["length"], partner_texts), ctx_size
+                system, history, plan_length(sc["length"], partner_texts), casting.lead, ctx_size
             )
             budget = backend.pace.budget_tokens(draft, settings.llm.max_seconds)
             if budget is not None:
                 budget = max(budget, settings.rp.min_reply_tokens)
             plan = plan_length(sc["length"], partner_texts, budget)
-            messages = build_messages(system, character, history, plan, ctx_size)
+            messages = build_messages(system, history, plan, casting.lead, ctx_size)
             result = await backend.chat(
                 messages,
                 GenParams(
@@ -109,11 +123,12 @@ async def run_model(model: dict, exe: Path, data: dict, settings, out) -> list[d
                     top_p=sampling.top_p,
                     min_p=sampling.min_p,
                     repeat_penalty=sampling.repeat_penalty,
-                    stop=stop_sequences(history),
+                    stop=stop_sequences(casting.players, casting.cast, casting.lead),
                     seed=1234,
                 ),
             )
-            text = clean_reply(result.text, character)
+            speaker, text = split_speaker(result.text, casting.cast, casting.lead)
+            expected = sc["expect_speaker"]
             if result.truncated:
                 text = trim_to_sentence(text)
             words = len(text.split())
@@ -126,11 +141,14 @@ async def run_model(model: dict, exe: Path, data: dict, settings, out) -> list[d
                     "words": words,
                     "target": plan.target_words,
                     "truncated": result.truncated,
+                    "right_speaker": same_character(speaker, expected),
                 }
             )
             out.write(
-                f"\n## {name} / {sc['id']} ({character})\n\n"
+                f"\n## {name} / {sc['id']}\n\n"
                 f"- Tests: {sc['tests']}\n"
+                f"- Speaker: expected {expected}, cast step said "
+                f"`{casting.lead or 'model chooses'}` ({casting.reason}), reply came as **{speaker}**\n"
                 f"- Length: asked `{sc['length']}`, planned `{plan.mode}` (~{plan.target_words} words), "
                 f"got {words} words{' (hit token cap, trimmed)' if result.truncated else ''}\n"
                 f"- Time: {result.seconds:.1f}s total, {result.prompt_tokens} prompt tokens, "
@@ -145,14 +163,17 @@ async def run_model(model: dict, exe: Path, data: dict, settings, out) -> list[d
 
 
 def write_summary(rows: list[dict], max_seconds: float, out) -> None:
-    out.write("\n# Summary\n\n| Model | Scenes | Avg s | Worst s | Over budget | Avg tok/s | Avg words/target |\n")
-    out.write("|---|---|---|---|---|---|---|\n")
+    out.write(
+        "\n# Summary\n\n| Model | Scenes | Right speaker | Avg s | Worst s | Over budget "
+        "| Avg tok/s | Avg words/target |\n|---|---|---|---|---|---|---|---|\n"
+    )
     for name in dict.fromkeys(r["model"] for r in rows):
         mine = [r for r in rows if r["model"] == name]
         secs = [r["seconds"] for r in mine]
         ratio = sum(r["words"] / r["target"] for r in mine) / len(mine)
         out.write(
-            f"| {name} | {len(mine)} | {sum(secs) / len(secs):.0f} | {max(secs):.0f} | "
+            f"| {name} | {len(mine)} | {sum(r['right_speaker'] for r in mine)}/{len(mine)} | "
+            f"{sum(secs) / len(secs):.0f} | {max(secs):.0f} | "
             f"{sum(s > max_seconds for s in secs)} | {sum(r['tps'] for r in mine) / len(mine):.1f} | {ratio:.2f} |\n"
         )
 

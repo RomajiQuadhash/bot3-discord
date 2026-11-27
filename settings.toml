@@ -47,6 +47,13 @@ history_messages = 30
 # Seconds to wait after a message before replying, so bursts and proxied
 # (deleted-and-reposted) messages settle first.
 debounce_seconds = 2.0
+# In "conversational" mode the bot keeps answering while its own last message
+# is within this many messages, without needing to be named again.
+sticky_messages = 2
+# How many characters the bot is given sheets for in one scene.
+max_cast = 4
+# Put the speaking character's name in bold above each reply.
+name_tag = true
 # Smallest reply the time budget may force, in tokens. The first reply in a
 # scene has to read the whole prompt and can overrun; it still gets this much.
 min_reply_tokens = 90
@@ -54,7 +61,6 @@ min_reply_tokens = 90
 sheet_chars = 6000
 world_chars = 4000
 other_sheet_chars = 1200
-max_other_characters = 3
 
 [collate]
 # Minutes between checks for new messages after the catch-up on wake. 0 = only on wake.
