@@ -175,3 +175,30 @@ cython_debug/
 
 # PyPI configuration file
 .pypirc
+
+# --- Server-private data: never commit ---
+# Secrets and per-server config (tokens, user/guild/channel IDs)
+.env.*
+!.env.example
+*.token
+secrets/
+
+# Anything the bot collects from or writes about a Discord server
+# (world/character docs, checkpoints with message IDs, raw logs, RP output)
+data/
+private/
+world_docs/
+checkpoints/
+checkpoint*.json
+logs/
+*.jsonl
+*.sqlite
+*.sqlite3
+output/
+rp_output*
+bench/results/
+
+# Local model weights and inference runtimes
+models/
+*.gguf
+runtime/
