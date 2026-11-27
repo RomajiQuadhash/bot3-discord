@@ -4,7 +4,10 @@
 # Secrets and Discord IDs live in .env, never here.
 
 [llm]
-# "local" runs llama.cpp on this machine. "deepseek" is an opt-in fallback.
+# "local" runs llama.cpp on this machine and is the default.
+# "deepseek" is an opt-in fallback for when local speed is not good enough:
+# it needs DEEPSEEK_API_KEY in .env, and it sends every prompt, including the
+# server messages the bot reads, to DeepSeek's API.
 backend = "local"
 # Upper bound on how long one reply may take to generate, in seconds.
 max_seconds = 45
@@ -26,6 +29,11 @@ port = 8177
 # If set, talk to an already-running llama-server instead of starting one.
 external_url = ""
 extra_args = []
+
+[deepseek]
+# Only used when llm.backend = "deepseek".
+model = "deepseek-chat"
+base_url = "https://api.deepseek.com"
 
 [sampling]
 temperature = 0.9

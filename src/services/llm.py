@@ -169,3 +169,61 @@ class LlamaCppBackend:
         if self._session:
             await self._session.close()
             self._session = None
+
+
+class DeepSeekBackend:
+    """Opt-in hosted fallback. Everything in the prompt is sent to DeepSeek's API."""
+
+    name = "deepseek"
+
+    def __init__(self, api_key: str, model: str, base_url: str, timeout: float = 120.0) -> None:
+        self.model = model
+        self.base_url = base_url.rstrip("/")
+        self._headers = {"Authorization": f"Bearer {api_key}"}
+        self._timeout = aiohttp.ClientTimeout(total=timeout)
+        self._session: aiohttp.ClientSession | None = None
+        self.pace = Pace()
+
+    async def chat(self, messages: list[Message], params: GenParams) -> GenResult:
+        if self._session is None:
+            self._session = aiohttp.ClientSession(timeout=self._timeout, headers=self._headers)
+        body = {
+            "model": self.model,
+            "messages": messages,
+            "max_tokens": params.max_tokens,
+            "temperature": params.temperature,
+            "top_p": params.top_p,
+        }
+        if params.stop:
+            body["stop"] = params.stop
+        if params.json_schema is not None:
+            # No schema enforcement here; the prompt itself asks for the JSON shape.
+            body["response_format"] = {"type": "json_object"}
+
+        started = time.monotonic()
+        async with self._session.post(f"{self.base_url}/chat/completions", json=body) as resp:
+            if resp.status != 200:
+                raise BackendError(f"DeepSeek returned {resp.status}: {(await resp.text())[:500]}")
+            data = await resp.json()
+        seconds = time.monotonic() - started
+
+        choice = data["choices"][0]
+        usage = data.get("usage", {})
+        completion_tokens = usage.get("completion_tokens", 0)
+        result = GenResult(
+            text=(choice["message"].get("content") or "").strip(),
+            seconds=seconds,
+            prompt_tokens=usage.get("prompt_tokens", 0),
+            completion_tokens=completion_tokens,
+            finish_reason=choice.get("finish_reason") or "",
+            backend=self.name,
+            model=self.model,
+            tokens_per_second=completion_tokens / seconds if seconds > 0 else None,
+        )
+        self.pace.record(messages, result)
+        return result
+
+    async def aclose(self) -> None:
+        if self._session:
+            await self._session.close()
+            self._session = None

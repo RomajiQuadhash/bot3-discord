@@ -11,7 +11,7 @@ from decouple import Csv, config
 from discord.ext import commands
 
 from services.llama_server import LlamaServer, LlamaServerConfig
-from services.llm import ChatBackend, LlamaCppBackend
+from services.llm import ChatBackend, DeepSeekBackend, LlamaCppBackend
 from settings import load_settings, resolve_path
 
 SRC_DIR = Path(__file__).resolve().parent
@@ -54,6 +54,16 @@ class Bot(commands.Bot):
 
     async def _start_llm(self) -> None:
         backend = self.settings.llm.backend
+        if backend == "deepseek":
+            key = config("DEEPSEEK_API_KEY", default="")
+            if not key:
+                raise ValueError("llm.backend is 'deepseek' but DEEPSEEK_API_KEY is empty in .env")
+            deepseek = self.settings.deepseek
+            self.logger.warning(
+                "Using the DeepSeek API: prompts, including server messages, leave this machine."
+            )
+            self.llm = DeepSeekBackend(key, deepseek.model, deepseek.base_url)
+            return
         if backend != "local":
             raise ValueError(f"Unknown llm.backend: {backend!r}")
 
