@@ -175,7 +175,8 @@ def merge_facts(existing: list[str], new: list[str]) -> tuple[list[str], int]:
     for fact in new:
         fact = clean_fact(fact)
         words = _content_words(fact)
-        if len(words) < 3:
+        # "Null is quiet." is a real fact; only one-word scraps are dropped.
+        if len(words) < 2:
             continue
         if any(len(words & s) / min(len(words), len(s)) >= 0.75 for s in seen if s):
             continue
