@@ -230,7 +230,10 @@ class Bot(commands.Bot):
     async def on_ready(self) -> None:
         await self.change_presence(
             status=discord.Status.online,
-            activity=discord.Activity(type=discord.ActivityType.playing, name="a part"),
+            # A custom status shows its text exactly as written. A "playing"
+            # activity leaves the "Playing" label up to each Discord client,
+            # and current clients show only the name.
+            activity=discord.CustomActivity(name="Playing: a part"),
         )
         self.logger.info(f"Bot is ready! Logged in as {self.user} (ID: {self.user.id})")
         self._check_access()
