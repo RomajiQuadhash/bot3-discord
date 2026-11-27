@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from rp.cast import mention_position, same_name
+from rp.cast import mention_position, same_character, same_name
 from rp.docs import DocsStore, slugify
 from rp.rules import Rule
 from services.llm import ChatBackend, GenParams
@@ -113,6 +113,21 @@ CONSOLIDATE_SCHEMA = {
     "properties": {"facts": {"type": "array", "items": {"type": "string"}}},
     "required": ["facts"],
 }
+
+
+def match_sheet(name: str, known: list[str]) -> str | None:
+    """The existing sheet a name belongs to, if any.
+
+    The same name apart from a title always matches. A short form also
+    matches its one longer form ("Rook" and "Rook Blackwood"), but only when
+    there is exactly one candidate. A hyphenated name is a single word, so a
+    prefixed version ("Robo-Rook") never matches the plain name.
+    """
+    for existing in known:
+        if slugify(existing) == slugify(name) or same_name(existing, name):
+            return existing
+    loose = [existing for existing in known if same_character(existing, name)]
+    return loose[0] if len(loose) == 1 else None
 
 
 @dataclass(frozen=True)
@@ -346,12 +361,7 @@ class Collator:
     def _resolve_name(self, name: str) -> str:
         """Map a name onto an existing sheet when it clearly means the same character."""
         name = " ".join(name.split())
-        for existing in self.docs.character_names():
-            # Only a title may differ ("Vex" / "Captain Vex"). A longer or
-            # prefixed name is a different version and gets its own sheet.
-            if slugify(existing) == slugify(name) or same_name(existing, name):
-                return existing
-        return name
+        return match_sheet(name, self.docs.character_names()) or name
 
     async def _add_facts(
         self, path: Path, title: str, section: str, facts: list[str], origin: dict | None = None
@@ -607,7 +617,8 @@ class Collator:
         for versioned in names:
             if not versioned.lower().startswith(prefix.lower()):
                 continue
-            plain = next((n for n in names if same_name(n, versioned[len(prefix):])), None)
+            others = [n for n in names if not n.lower().startswith(prefix.lower())]
+            plain = match_sheet(versioned[len(prefix):], others)
             if plain:
                 pairs.append((plain, versioned))
         return pairs

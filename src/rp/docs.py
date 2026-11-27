@@ -19,7 +19,10 @@ from pathlib import Path
 
 
 def slugify(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "unnamed"
+    # A sign is part of a name: "+2" and "-2" must not land in the same file.
+    text = name.lower().replace("+", " plus ")
+    text = re.sub(r"(?<![a-z0-9])-(?=\d)", " minus ", text)
+    return re.sub(r"[^a-z0-9]+", "-", text).strip("-") or "unnamed"
 
 
 @dataclass
