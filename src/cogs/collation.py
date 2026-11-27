@@ -60,6 +60,14 @@ class Collation(commands.Cog):
     async def _wait_until_ready(self) -> None:
         await self.bot.wait_until_ready()
 
+    @commands.Cog.listener()
+    async def on_configured_server_joined(self) -> None:
+        # Invited after start-up: do the catch-up read now rather than at the next tick.
+        try:
+            await self.run()
+        except Exception:
+            self.logger.exception("Collation run failed")
+
     # --- finding sources ----------------------------------------------------
     async def _expand(self, channel_id: int) -> list[discord.abc.Messageable]:
         """A configured ID plus every thread under it, archived ones included."""

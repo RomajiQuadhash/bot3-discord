@@ -101,6 +101,9 @@ class Bot(commands.Bot):
             except Exception as e:
                 self.logger.error(f"Failed to load {cog_file.stem}: {e}")
 
+        await self._sync_commands()
+
+    async def _sync_commands(self) -> None:
         # Register commands on the one server the bot serves; this is immediate,
         # where global registration can take an hour to appear.
         guild = discord.Object(id=self.guild_id)
@@ -108,6 +111,11 @@ class Bot(commands.Bot):
             self.tree.copy_global_to(guild=guild)
             synced = await self.tree.sync(guild=guild)
             self.logger.info(f"Synced {len(synced)} application commands")
+        except discord.Forbidden:
+            self.logger.error(
+                "Could not register slash commands: the bot is not in the server, or was "
+                "invited without the applications.commands scope. Replies still work."
+            )
         except discord.HTTPException as e:
             self.logger.error(f"Failed to sync commands: {e}")
 
@@ -117,6 +125,52 @@ class Bot(commands.Bot):
             activity=discord.Activity(type=discord.ActivityType.playing, name="a part"),
         )
         self.logger.info(f"Bot is ready! Logged in as {self.user} (ID: {self.user.id})")
+        self._check_access()
+
+    async def on_guild_join(self, guild: discord.Guild) -> None:
+        """Finish setting up when the bot is invited while it is already running."""
+        if guild.id != self.guild_id:
+            self.logger.warning("Joined a server other than the one in GUILD_ID; ignoring it")
+            return
+        self.logger.info("Joined the configured server")
+        await self._sync_commands()
+        self._check_access()
+        self.dispatch("configured_server_joined")
+
+    def _check_access(self) -> None:
+        """Say plainly what is missing when the bot cannot reach its server or channels."""
+        needed = discord.Permissions(
+            view_channel=True,
+            send_messages=True,
+            send_messages_in_threads=True,
+            read_message_history=True,
+        )
+        guild = self.get_guild(self.guild_id)
+        if guild is None:
+            invite = discord.utils.oauth_url(
+                self.user.id, permissions=needed, scopes=("bot", "applications.commands")
+            )
+            self.logger.error(
+                f"The bot is not a member of the server in GUILD_ID (it is in {len(self.guilds)} "
+                f"server(s)). Check the ID, or invite the bot with this link: {invite}"
+            )
+            return
+        for number, channel_id in enumerate(sorted(self.rp_channel_ids), start=1):
+            channel = guild.get_channel_or_thread(channel_id)
+            if channel is None:
+                self.logger.error(
+                    f"Roleplay channel {number} of {len(self.rp_channel_ids)} is not visible: "
+                    "wrong ID in RP_CHANNEL_IDS, or the bot lacks View Channel there."
+                )
+                continue
+            granted = channel.permissions_for(guild.me)
+            missing = [name for name, wanted in needed if wanted and not getattr(granted, name)]
+            if missing:
+                self.logger.error(
+                    f"Roleplay channel {number} is missing permissions: {', '.join(missing)}"
+                )
+            else:
+                self.logger.info(f"Roleplay channel {number} is reachable with the permissions needed")
 
     async def close(self) -> None:
         if self.llm:
