@@ -337,6 +337,9 @@ class Collator:
         self.llm = llm
         self.cfg = cfg  # the [collate] settings section
         self._checkpoint_path = docs.root / "state" / "checkpoint.json"
+        # Where the tidy report and the source log are written. The same as the
+        # docs folder unless this collator is working on a side copy.
+        self.log_root = docs.root
         self.last_world_facts: list[str] = []
 
     # --- checkpoint ---------------------------------------------------------
@@ -422,7 +425,7 @@ class Collator:
         """
         if not origin:
             return
-        log = self.docs.root / "state" / "provenance.jsonl"
+        log = self.log_root / "state" / "provenance.jsonl"
         with open(log, "a", encoding="utf-8") as fh:
             for fact in facts:
                 entry = {"file": path.relative_to(self.docs.root).as_posix(), "section": section, "fact": fact}
@@ -618,7 +621,7 @@ class Collator:
     # elsewhere is taken out of the sheet it was wrongly filed in.
 
     def _report(self, line: str) -> None:
-        with open(self.docs.root / "tidy-report.md", "a", encoding="utf-8") as fh:
+        with open(self.log_root / "tidy-report.md", "a", encoding="utf-8") as fh:
             fh.write(line + "\n")
 
     @staticmethod

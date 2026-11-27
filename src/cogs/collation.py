@@ -334,10 +334,11 @@ class Collation(commands.Cog):
                         if rule.skip:
                             continue
                         try:
-                            messages, _ = await self._new_messages(source, kind, from_start=True)
+                            messages, newest = await self._new_messages(source, kind, from_start=True)
                         except discord.HTTPException as exc:
                             self.logger.warning(f"Cannot re-read a source: {exc}")
                             continue
+                        self._advance_checkpoint(source.id, newest)
                         lore_facts: list[str] = []
                         for chunk in chunk_messages(messages, self.cfg.chunk_chars):
                             await self._politely(
@@ -382,15 +383,25 @@ class Collation(commands.Cog):
         be rebuilt exactly. Notes observed in roleplay are kept. A sheet left
         with nothing in it afterwards was never a real character (for example
         one made for the person who posted) and is set aside.
+
+        The new set is built in a side folder and swapped in at the end, so
+        replies given meanwhile keep using complete notes.
         """
         async with self._running:
             self._backup_sheets()
             self.collator._report(f"\n## Canon rebuilt {time.strftime('%Y-%m-%d %H:%M')}\n")
-            files = [
-                *(self.docs.root / "characters").glob("*.md"),
-                *(self.docs.root / "worlds").glob("*.md"),
-                self.docs.root / "world.md",
-            ]
+            root = self.docs.root
+            staging = root / "state" / "rebuild"
+            if staging.exists():
+                shutil.rmtree(staging)
+            for folder in ("characters", "worlds"):
+                shutil.copytree(root / folder, staging / folder)
+            if (root / "world.md").exists():
+                shutil.copy2(root / "world.md", staging / "world.md")
+            staged = Collator(DocsStore(staging), self.bot.llm, self.cfg)
+            staged.log_root = root  # the report and the source log stay in the real folder
+
+            files = [*(staging / "characters").glob("*.md"), *(staging / "worlds").glob("*.md"), staging / "world.md"]
             for path in files:
                 if not path.exists():
                     continue
@@ -407,34 +418,53 @@ class Collation(commands.Cog):
                     if rule.skip:
                         continue
                     try:
-                        messages, _ = await self._new_messages(source, "canon", from_start=True)
+                        messages, newest = await self._new_messages(source, "canon", from_start=True)
                     except discord.HTTPException as exc:
                         self.logger.warning(f"Cannot re-read a source: {exc}")
                         continue
                     for chunk in chunk_messages(messages, self.cfg.chunk_chars):
                         added = await self._politely(
-                            lambda chunk=chunk, rule=rule: self.collator.ingest(chunk, "canon", rule)
+                            lambda chunk=chunk, rule=rule: staged.ingest(chunk, "canon", rule)
                         )
                         read += len(chunk)
                         notes += added["characters"] + added["world"]
                         self.logger.info(f"Canon rebuild: {read} messages re-read, {notes} notes so far")
+                    # Everything up to here has now been read, so a later routine
+                    # read must not take the same messages again.
+                    self._advance_checkpoint(source.id, newest)
 
             # Whatever is still empty had nothing but misfiled material.
-            aside = self.docs.root / "_superseded" / f"{time.strftime('%Y-%m-%d-%H%M')}-emptied"
+            stamp = time.strftime("%Y-%m-%d-%H%M")
+            aside = root / "_superseded" / f"{stamp}-emptied"
             emptied = 0
-            for path in (self.docs.root / "characters").glob("*.md"):
+            for path in (staging / "characters").glob("*.md"):
                 title, sections = parse_sheet(path.read_text(encoding="utf-8"))
                 if not any(sections.get(s) for s in (CANON_TEXT, CANON_NOTES, OBSERVED)):
                     aside.mkdir(parents=True, exist_ok=True)
                     path.rename(aside / path.name)
                     self.collator._report(f"- Set aside the empty sheet **{title}**")
                     emptied += 1
+
+            # Swap the rebuilt set in. The old folders are kept, not deleted.
+            replaced = root / "_superseded" / f"{stamp}-replaced"
+            replaced.mkdir(parents=True, exist_ok=True)
+            for name in ("characters", "worlds", "world.md"):
+                if (root / name).exists():
+                    (root / name).rename(replaced / name)
+                if (staging / name).exists():
+                    (staging / name).rename(root / name)
+            shutil.rmtree(staging, ignore_errors=True)
             summary = (
                 f"Rebuilt the canon layer: re-read {read} messages from the description channels, "
                 f"took {notes} notes, and set aside {emptied} sheets that were left empty."
             )
             self.logger.info(summary)
             return summary
+
+    def _advance_checkpoint(self, source_id: int, newest: int | None) -> None:
+        """Move a source's checkpoint forward to `newest`, never backwards."""
+        if newest and newest > self.collator.checkpoint().get(str(source_id), 0):
+            self.collator.save_checkpoint(source_id, newest)
 
     async def _after_scan_tasks(self) -> None:
         """One-off jobs queued in state/after-scan.json, run once a read has finished."""
