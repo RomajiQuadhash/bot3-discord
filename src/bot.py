@@ -11,7 +11,7 @@ from decouple import Csv, config
 from discord.ext import commands
 
 from services.llama_server import LlamaServer, LlamaServerConfig
-from services.llm import ChatBackend, DeepSeekBackend, LlamaCppBackend
+from services.llm import ChatBackend, DeepSeekBackend, GenParams, LlamaCppBackend
 from settings import load_settings, resolve_path
 
 SRC_DIR = Path(__file__).resolve().parent
@@ -90,6 +90,26 @@ class Bot(commands.Bot):
         seconds = await self._llama_server.start()
         self.logger.info(f"Model ready in {seconds:.0f}s")
         self.llm = LlamaCppBackend(server_config.base_url, model=model.stem)
+        await self._warm_up()
+
+    async def _warm_up(self) -> None:
+        """Generate a few tokens so the first real reply is budgeted from a measured speed.
+
+        Also catches a bad load: a model that loads while the GPU is crowded is
+        pushed into shared memory and stays slow until llama-server restarts.
+        """
+        result = await self.llm.chat(
+            [{"role": "user", "content": "Count from one to forty in words."}],
+            GenParams(max_tokens=48, temperature=0.0),
+        )
+        speed = result.tokens_per_second or 0.0
+        self.logger.info(f"Model writes at {speed:.1f} tokens/s")
+        floor = self.settings.llama.min_write_tps
+        if floor and speed < floor:
+            self.logger.warning(
+                f"That is below the {floor} tokens/s expected on this machine. If another "
+                "program was using the GPU while the model loaded, close it and restart the bot."
+            )
 
     async def _load_extensions(self) -> None:
         for cog_file in (SRC_DIR / "cogs").glob("*.py"):

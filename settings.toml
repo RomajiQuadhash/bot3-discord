@@ -30,6 +30,10 @@ threads = 3
 # Run llama-server below normal priority so other programs stay responsive.
 low_priority = true
 port = 8177
+# Warn at start-up if the model writes slower than this many tokens/s, which
+# usually means it loaded while the GPU was busy. 0 = no check. Set it in
+# settings.local.toml to a little under your machine's normal speed.
+min_write_tps = 0
 # If set, talk to an already-running llama-server instead of starting one.
 external_url = ""
 extra_args = []
