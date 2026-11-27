@@ -21,6 +21,8 @@ from rp.collate import (
     CANON_NOTES,
     CANON_TEXT,
     OBSERVED,
+    OWNER_NOTES,
+    WORLDS,
     Collator,
     SourceMessage,
     chunk_messages,
@@ -384,8 +386,10 @@ class Collation(commands.Cog):
         with nothing in it afterwards was never a real character (for example
         one made for the person who posted) and is set aside.
 
-        The new set is built in a side folder and swapped in at the end, so
-        replies given meanwhile keep using complete notes.
+        The new canon is built in a side folder and put into the live sheets
+        at the end, so replies given meanwhile keep using complete notes, and
+        anything else in a sheet (roleplay notes, the owner's notes, edits
+        made by hand in the meantime) is left as it is.
         """
         async with self._running:
             self._backup_sheets()
@@ -433,27 +437,49 @@ class Collation(commands.Cog):
                     # read must not take the same messages again.
                     self._advance_checkpoint(source.id, newest)
 
-            # Whatever is still empty had nothing but misfiled material.
+            # Put the rebuilt canon into the live sheets. Only the two canon
+            # sections are replaced: anything else in a live sheet (roleplay
+            # notes, the owner's notes, hand edits made meanwhile) is kept.
             stamp = time.strftime("%Y-%m-%d-%H%M")
+            staged_files = {
+                path.relative_to(staging): path
+                for path in [*(staging / "characters").glob("*.md"), *(staging / "worlds").glob("*.md"), staging / "world.md"]
+                if path.exists()
+            }
+            live_files = {
+                path.relative_to(root): path
+                for path in [*(root / "characters").glob("*.md"), *(root / "worlds").glob("*.md"), root / "world.md"]
+                if path.exists()
+            }
+            for relative in sorted(set(staged_files) | set(live_files)):
+                rebuilt_title, rebuilt = (
+                    parse_sheet(staged_files[relative].read_text(encoding="utf-8")) if relative in staged_files else ("", {})
+                )
+                live_title, live = (
+                    parse_sheet(live_files[relative].read_text(encoding="utf-8")) if relative in live_files else ("", {})
+                )
+                sections = live if relative in live_files else rebuilt
+                for section in (CANON_TEXT, CANON_NOTES):
+                    sections.pop(section, None)
+                    if rebuilt.get(section):
+                        sections[section] = rebuilt[section]
+                if rebuilt.get(WORLDS) and not sections.get(WORLDS):
+                    sections[WORLDS] = rebuilt[WORLDS]
+                target = root / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(render_sheet(live_title or rebuilt_title, sections), encoding="utf-8")
+            shutil.rmtree(staging, ignore_errors=True)
+
+            # Whatever is now empty had nothing but misfiled material.
             aside = root / "_superseded" / f"{stamp}-emptied"
             emptied = 0
-            for path in (staging / "characters").glob("*.md"):
+            for path in (root / "characters").glob("*.md"):
                 title, sections = parse_sheet(path.read_text(encoding="utf-8"))
-                if not any(sections.get(s) for s in (CANON_TEXT, CANON_NOTES, OBSERVED)):
+                if not any(sections.get(s) for s in (OWNER_NOTES, CANON_TEXT, CANON_NOTES, OBSERVED)):
                     aside.mkdir(parents=True, exist_ok=True)
                     path.rename(aside / path.name)
                     self.collator._report(f"- Set aside the empty sheet **{title}**")
                     emptied += 1
-
-            # Swap the rebuilt set in. The old folders are kept, not deleted.
-            replaced = root / "_superseded" / f"{stamp}-replaced"
-            replaced.mkdir(parents=True, exist_ok=True)
-            for name in ("characters", "worlds", "world.md"):
-                if (root / name).exists():
-                    (root / name).rename(replaced / name)
-                if (staging / name).exists():
-                    (staging / name).rename(root / name)
-            shutil.rmtree(staging, ignore_errors=True)
             summary = (
                 f"Rebuilt the canon layer: re-read {read} messages from the description channels, "
                 f"took {notes} notes, and set aside {emptied} sheets that were left empty."
