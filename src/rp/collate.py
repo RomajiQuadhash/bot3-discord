@@ -28,10 +28,13 @@ from services.llm import ChatBackend, GenParams
 logger = logging.getLogger(__name__)
 
 WORLDS = "Worlds"
+OWNER_NOTES = "Owner's notes"
 CANON_TEXT = "Canon description"
 CANON_NOTES = "Canon notes"
 OBSERVED = "Observed in roleplay"
-SECTION_ORDER = [WORLDS, CANON_TEXT, CANON_NOTES, OBSERVED]
+# Order matters twice: it is the order in the file, and when a sheet has to be
+# cut to fit a prompt it is cut from the end. The owner's own notes come first.
+SECTION_ORDER = [WORLDS, OWNER_NOTES, CANON_TEXT, CANON_NOTES, OBSERVED]
 
 EXTRACT_SCHEMA = {
     "type": "object",
@@ -389,6 +392,12 @@ class Collator:
     def _resolve_name(self, name: str) -> str:
         """Map a name onto an existing sheet when it clearly means the same character."""
         name = " ".join(name.split())
+        # A name the owner merged into another sheet keeps going to that sheet.
+        aliases_path = self.log_root / "state" / "aliases.json"
+        if aliases_path.exists():
+            kept = json.loads(aliases_path.read_text(encoding="utf-8")).get(name.lower())
+            if kept:
+                return kept
         return match_sheet(name, self.docs.character_names()) or name
 
     async def _add_facts(
@@ -396,6 +405,8 @@ class Collator:
     ) -> int:
         text = path.read_text(encoding="utf-8") if path.exists() else ""
         old_title, sections = parse_sheet(text)
+        # A note a person removed from this file is not filed there again.
+        facts = self._without_rejected(path, facts)
         # Roleplay that merely repeats canon adds nothing: compare against the
         # canon notes too, then keep only this section's own entries.
         canon = _bullets(sections.get(CANON_NOTES, "")) if section == OBSERVED else []
@@ -417,6 +428,18 @@ class Collator:
         shorter = [str(f).strip() for f in data.get("facts", []) if str(f).strip()]
         # Keep the original list if the model returned something implausibly small.
         return shorter if len(shorter) >= len(facts) // 4 else facts
+
+    def _without_rejected(self, path: Path, facts: list[str]) -> list[str]:
+        rejected_file = self.log_root / "state" / "rejected.jsonl"
+        if not rejected_file.exists():
+            return facts
+        file = path.relative_to(self.docs.root).as_posix()
+        refused = [
+            _content_words(entry["fact"])
+            for entry in map(json.loads, filter(str.strip, rejected_file.read_text(encoding="utf-8").splitlines()))
+            if entry["file"] == file
+        ]
+        return [f for f in facts if not self._restates(f, refused)] if refused else facts
 
     def _record_origin(self, path: Path, section: str, facts: list[str], origin: dict | None) -> None:
         """Keep a private log of which channel each note came from.
