@@ -25,11 +25,27 @@ _OOC = re.compile(r"\s*(\(\(|\[\[|//|ooc\b)", re.IGNORECASE)
 
 
 def _words(name: str) -> list[str]:
-    return re.findall(r"[a-z0-9]+", name.lower())
+    # A hyphenated name is one word: "Robo-Ada" is not "Ada".
+    return re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", name.lower())
+
+
+def same_name(a: str, b: str) -> bool:
+    """True only when two names are the same apart from titles ('Vex' / 'Captain Vex').
+
+    This is the test for "is this the same sheet". It is deliberately strict:
+    a server may have several versions of one character under longer or
+    prefixed names, and those are different characters.
+    """
+    wa, wb = set(_words(a)) - _TITLES, set(_words(b)) - _TITLES
+    return bool(wa) and wa == wb
 
 
 def same_character(a: str, b: str) -> bool:
-    """True when two names plausibly refer to one character ('Vex' / 'Captain Vex')."""
+    """True when two names might refer to one character ('Rook' / 'Rook Blackwood').
+
+    Looser than same_name, and used only to stay out of a player's way: if a
+    person might be playing this character, the bot does not voice it.
+    """
     wa, wb = set(_words(a)), set(_words(b))
     if not wa or not wb:
         return False
@@ -37,17 +53,50 @@ def same_character(a: str, b: str) -> bool:
     return bool(shared) and (wa <= wb or wb <= wa)
 
 
+def _spans(name: str, lowered: str) -> list[tuple[int, int, bool]]:
+    """Where a name occurs in normalised text: (start, end, matched the full name)."""
+    words = _words(name)
+    found = []
+    keys = [(" ".join(words), True)]
+    if len(words) > 1:
+        keys += [(w, False) for w in words if len(w) >= 3 and w not in _TITLES]
+    for key, full in keys:
+        for match in re.finditer(rf"(?<![a-z0-9-]){re.escape(key)}(?![a-z0-9-])", lowered):
+            found.append((match.start(), match.end(), full))
+    return found
+
+
 def mention_position(name: str, text: str) -> int:
     """Where a character is first named in a message, or -1 if they are not."""
-    words = _words(name)
-    keys = [" ".join(words)] + [w for w in words if len(w) >= 3 and w not in _TITLES]
+    spans = _spans(name, " ".join(_words(text)))
+    return min((start for start, _, _ in spans), default=-1)
+
+
+def find_mentions(names: list[str], text: str) -> list[tuple[int, str]]:
+    """Which of these characters a text names, earliest first.
+
+    When names overlap, the most specific one wins: "Robo-Ada" or "Old Ada"
+    in the text means that character and not plain "Ada", and plain "Ada"
+    means Ada and not the longer-named versions.
+    """
     lowered = " ".join(_words(text))
-    best = -1
-    for key in keys:
-        match = re.search(rf"(?<![a-z0-9]){re.escape(key)}(?![a-z0-9])", lowered)
-        if match and (best < 0 or match.start() < best):
-            best = match.start()
-    return best
+    found = {name: _spans(name, lowered) for name in names}
+    fulls = [(s, e) for spans in found.values() for s, e, full in spans if full]
+    mentions = []
+    for name, spans in found.items():
+        starts = []
+        for s, e, full in spans:
+            if full:
+                # Inside a longer full name, this is part of that other name.
+                if any(fs <= s and e <= fe and fe - fs > e - s for fs, fe in fulls):
+                    continue
+            elif any(fs < e and s < fe for fs, fe in fulls):
+                # A part of this name, where someone else's whole name stands.
+                continue
+            starts.append(s)
+        if starts:
+            mentions.append((min(starts), name))
+    return sorted(mentions)
 
 
 @dataclass(frozen=True)
@@ -91,9 +140,7 @@ def decide(
 
     names = list(dict.fromkeys([*( [pinned] if pinned else [] ), *known_characters]))
     available = [n for n in names if free(n)]
-    addressed = sorted(
-        (pos, n) for n in available if (pos := mention_position(n, trigger.text)) >= 0
-    )
+    addressed = find_mentions(available, trigger.text)
 
     # Out-of-character asides are left alone unless the bot itself is mentioned.
     if _OOC.match(trigger.text) and not mentioned and respond != "always":
@@ -135,9 +182,9 @@ def decide(
     # part of the scene (voiced by the bot earlier, or named in recent messages).
     scene_text = " ".join(m.text for m in history if not m.is_bot)
     earlier_voices = [history[i].author for i in reversed(bot_turns)]
-    in_scene = [n for n in available if mention_position(n, scene_text) >= 0]
+    in_scene = [n for _, n in find_mentions(available, scene_text)]
     cast: list[str] = []
     for name in [lead, *(n for _, n in addressed), *earlier_voices, *in_scene]:
-        if name and name != NARRATOR and free(name) and not any(same_character(name, c) for c in cast):
+        if name and name != NARRATOR and free(name) and not any(same_name(name, c) for c in cast):
             cast.append(name)
     return Casting(True, lead, cast[:max_cast], players, reason)

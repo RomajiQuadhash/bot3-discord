@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from rp.cast import NARRATOR, same_character
+from rp.cast import NARRATOR, same_character, same_name
 from rp.length import LengthPlan
 
 Message = dict[str, str]
@@ -174,7 +174,10 @@ def split_speaker(text: str, names: list[str], fallback: str) -> tuple[str, str]
     match = _TAG.match(text)
     if match:
         tag = match.group(1).strip()
-        known = next((n for n in names if same_character(tag, n)), None)
+        # An exact name first, so a tag for one version never lands on another.
+        known = next((n for n in names if same_name(tag, n)), None) or next(
+            (n for n in names if same_character(tag, n)), None
+        )
         looks_like_name = len(tag.split()) <= 4 and all(w[:1].isupper() for w in tag.split())
         if known or looks_like_name:
             return known or tag, text[match.end():].strip()
