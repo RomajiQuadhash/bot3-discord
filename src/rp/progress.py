@@ -25,6 +25,7 @@ class Progress:
         self.json_path = folder / "state" / "progress.json"
         self.html_path = folder / "progress.html"
         self._clock = clock
+        self._carry: dict | None = None
         self.data: dict = {}
         self._batch_started = 0.0
 
@@ -32,6 +33,16 @@ class Progress:
     def begin_survey_quietly(self) -> None:
         """Start counting without touching the files (for routine checks)."""
         now = self._clock()
+        # A read that was cut short by a restart carries on where it stopped,
+        # so the count does not fall back to zero.
+        self._carry = None
+        if self.json_path.exists():
+            try:
+                previous = json.loads(self.json_path.read_text(encoding="utf-8"))
+                if previous.get("state") == "reading":
+                    self._carry = previous
+            except (json.JSONDecodeError, OSError):
+                pass
         self.data = {
             "state": "surveying", "started": now, "updated": now, "finished": None,
             "surveyed_sources": 0, "kinds": {k: _blank() for k in KINDS},
@@ -55,6 +66,15 @@ class Progress:
             self.write()
 
     def begin_reading(self) -> None:
+        if self._carry:
+            for kind in KINDS:
+                old, new = self._carry["kinds"][kind], self.data["kinds"][kind]
+                for field in ("messages", "chars", "sources"):
+                    new[f"{field}_done"] = old[f"{field}_done"]
+                    new[f"{field}_total"] += old[f"{field}_done"]
+                new["seconds"] = old["seconds"]
+            for key in ("started", "notes", "sheets", "worlds", "paused_for_replies"):
+                self.data[key] = self._carry[key]
         self.data["state"] = "reading"
         self._batch_started = self._clock()
         self._estimate()
