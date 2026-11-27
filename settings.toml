@@ -61,6 +61,21 @@ first_run_lore_messages = 1500
 # When a notes section grows past this many entries, the model merges duplicates.
 consolidate_above = 60
 
+[guide]
+# Posting is off unless GUIDE_CHANNEL_ID is set in .env. Within these limits
+# the bot decides when a post is worthwhile.
+# Never post more often than this.
+min_hours_between_posts = 24
+# Post once this many notes have been added since the last post...
+min_new_notes = 10
+# ...or after this many days if anything changed at all. 0 = no such fallback.
+max_days_between_posts = 7
+# Longer guides are attached as a single .md file instead of many messages.
+max_inline_chars = 5500
+world_notes_limit = 25
+character_notes_limit = 8
+character_observed_limit = 4
+
 [paths]
 # Where the bot keeps its world/character docs, checkpoint and output file.
 docs_dir = "data"
