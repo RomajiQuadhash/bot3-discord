@@ -65,6 +65,8 @@ other_sheet_chars = 1200
 [collate]
 # Minutes between checks for new messages after the catch-up on wake. 0 = only on wake.
 interval_minutes = 30
+# Also learn from the channels the bot roleplays in (never from its own replies).
+include_rp_channels = true
 # Size of one batch of messages handed to the model, in characters.
 chunk_chars = 5000
 # Cap on the model's answer for one batch, in tokens.

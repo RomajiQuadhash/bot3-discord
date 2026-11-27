@@ -30,7 +30,12 @@ class Collation(commands.Cog):
         self.docs = DocsStore(resolve_path(bot.settings.paths.docs_dir))
         self.collator = Collator(self.docs, bot.llm, self.cfg)
         self.logger = logging.getLogger(__name__)
-        self.sources = {"canon": _ids("CANON_CHANNEL_IDS"), "lore": _ids("LORE_CHANNEL_IDS")}
+        canon = _ids("CANON_CHANNEL_IDS")
+        lore = _ids("LORE_CHANNEL_IDS")
+        if self.cfg.include_rp_channels:
+            lore += [c for c in sorted(bot.rp_channel_ids) if c not in lore]
+        # A channel listed as canon is never also read as roleplay.
+        self.sources = {"canon": canon, "lore": [c for c in lore if c not in canon]}
         self._running = asyncio.Lock()
         self.last_summary = "No collation run yet."
 
