@@ -165,6 +165,9 @@ posts when enough has changed to be worth reading.
 
 ## Commands
 
+Day-to-day running (starting, stopping safely, keeping notes current and
+correcting them with `/notes`) is covered in [OPERATIONS.md](OPERATIONS.md).
+
 All commands are under `/rp` and work in the channels listed in `RP_CHANNEL_IDS`.
 Changing settings requires the Manage Messages permission.
 

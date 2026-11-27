@@ -1,0 +1,178 @@
+# Operating the bot
+
+Day-to-day instructions: starting, stopping, keeping its notes current and
+correcting them. Setup from scratch is in [README.md](README.md).
+
+Throughout, "the docs folder" means the folder set as `paths.docs_dir` in
+`settings.local.toml`. Everything the bot knows about your server lives there
+and none of it is ever committed to git.
+
+## Start
+
+Double-click `start.bat` in the project folder, or from a terminal there:
+
+```
+.venv\Scripts\python.exe src\bot.py
+```
+
+Leave the window open; the bot runs in it. A healthy start logs, in order:
+
+1. `Model ready in …s`, then `Model writes at … tokens/s`.
+2. `Synced … application commands` and `Bot is ready!`.
+3. A line saying the roleplay channels are reachable.
+4. `Survey: N new messages in M channels or threads`, then one line per batch
+   as it reads them.
+
+Run only one copy. A second copy loads a second model onto the graphics card
+and both become very slow. If in doubt, look for `llama-server.exe` in Task
+Manager before starting.
+
+## Stop safely
+
+Any of these is safe:
+
+- Press **Ctrl+C once** in the bot's window and wait for "The bot has stopped."
+- Run **`/shutdown`** in Discord (owner only). Use this when you are not at
+  the PC.
+
+The bot saves its place after every batch of messages, so stopping never
+loses anything already read. At most, the batch in progress (a minute or two
+of work) is done again next time. The model server stops with the bot.
+
+Closing the window or ending the process also works and is nearly as safe:
+the model server is still stopped automatically. The one thing a hard kill
+can interrupt is a file being written at that instant. Sheets are copied to
+`_superseded/` before every bulk change, so that is recoverable.
+
+If the bot is stopped while a queued job (see "Rebuild" below) is running,
+the job starts over the next time the bot finishes a read.
+
+## Keeping it up to date
+
+### New messages: nothing to do
+
+While the bot runs, it checks every `collate.interval_minutes` (30 by
+default) and reads whatever is new in each channel. When it has been off, the
+first thing it does on start is read everything posted since it stopped.
+
+To make it check immediately, run **`/collate`** in Discord.
+
+New channels and threads are picked up on their own. A new roleplay channel
+starts with its latest `collate.first_run_lore_messages` messages; a new
+description channel is read in full.
+
+### Edited or deleted messages: rebuild
+
+The bot only notices **new** messages. If you edit a character's description
+in place, or delete a message, its notes do not change. To bring them in
+line, run **`/notes rebuild`**. After its next routine read the bot re-reads
+all the description channels and regenerates the "Canon description" and
+"Canon notes" sections of every sheet. It posts a line in the roleplay
+channel when it has finished.
+
+A rebuild keeps roleplay notes, your own notes and anything you removed (see
+"Correcting its notes"). It overwrites hand edits made *inside* the two canon
+sections, because those are regenerated from the channels.
+
+### New version of the code
+
+```
+git pull
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Then stop the bot and start it again. The second command only matters when
+`requirements.txt` has changed; it is harmless otherwise.
+
+### A different model or graphics settings
+
+Edit `settings.local.toml` (model path, `gpu_layers`, `extra_args`), then
+restart. After changing models, set `llama.min_write_tps` a little under the
+speed the new model logs at start-up.
+
+## Correcting its notes
+
+The notes are plain Markdown in the docs folder and you can edit them in any
+editor. But a note deleted by hand can come back the next time its source is
+read or rebuilt. Corrections made through Discord are remembered.
+
+All `/notes` commands answer privately and need the Manage Messages
+permission, or to be the configured owner.
+
+| Command | What it does |
+|---|---|
+| `/notes show <name>` | Lists the notes on a character with a number beside each. Long sheets arrive as an attached file. |
+| `/notes remove <name> <number> [reason]` | Deletes that note. The bot will not file the same statement on that sheet again, even reworded. |
+| `/notes move <name> <number> <to>` | Moves a note that is really about someone else. It lands under "Owner's notes" on the other sheet. |
+| `/notes add <name> <text>` | Adds a fact in your own words under "Owner's notes". |
+| `/notes merge <source> <into>` | Folds a duplicate sheet into the one to keep. The old name is filed under the kept sheet from then on. |
+| `/notes rebuild` | Re-reads the description channels from scratch (see above). |
+
+For a world's notes instead of a character's, give the name as
+`world: Name`, or `world: general` for notes on the setting as a whole. The
+name box offers both kinds as you type.
+
+Numbers come from `/notes show` and shift after a removal, so run `show`
+again before removing a second note from the same sheet.
+
+"Owner's notes" sit at the top of a sheet. The bot never rewrites them, and
+when a sheet has to be shortened to fit a prompt they are the last thing cut.
+
+What each correction leaves behind, all in the docs folder:
+
+| File | Holds |
+|---|---|
+| `state/rejected.jsonl` | Every removed note, so it stays removed |
+| `state/aliases.json` | Names you merged, and the sheet each now goes to |
+| `state/corrections.jsonl` | A dated log of every correction made by command |
+| `tidy-report.md` | Every note the bot itself moved or removed during a clean-up |
+| `_superseded/` | Copies of the sheets from before each bulk change, and sheets set aside |
+
+## Rules for particular channels
+
+`channel-rules.toml` in the docs folder states conventions the bot cannot
+guess, by channel name: that every character named in a channel is an
+alternate version (`character_prefix`), that a channel is setting lore only
+(`only = "world"`), which world it belongs to (`world`), or that it should
+not be read (`skip = true`). The file explains each setting.
+
+No restart is needed. After its next routine read the bot re-reads just the
+channels whose rule changed and refiles their notes.
+
+## Watching a long read
+
+- `progress.html` in the docs folder, opened in a browser on the same PC,
+  reloads itself every 30 seconds: how much has been read, and an estimate.
+- Every batch also logs a line with the same estimate in the bot's window.
+
+The estimate covers the read only. Queued jobs that follow it (a rebuild, the
+notes review) are logged as they go but not included.
+
+## Where it speaks
+
+Per channel, with Manage Messages:
+
+| Command | Effect |
+|---|---|
+| `/rp respond <conversational, addressed, always, off>` | When it replies in this channel |
+| `/rp length <auto, brief, short, medium, long>` | How long its replies are |
+| `/rp pin <character>` / `/rp unpin` | Force one character, or go back to choosing from the scene |
+| `/rp status` | Show this channel's setup |
+
+Which channels count at all is set in `.env` (`RP_CHANNEL_IDS`,
+`EXCLUDED_CHANNEL_IDS`, `LORE_CHANNEL_IDS`, `CANON_CHANNEL_IDS`) and needs a
+restart to change.
+
+## If something looks wrong
+
+| What you see | What to do |
+|---|---|
+| A warning at start that the model writes slower than expected | Something else was using the graphics card when the model loaded. Close it and restart the bot; a bad load stays slow until restart. |
+| "The bot is not a member of the server" | It was removed, or `GUILD_ID` is wrong. The log prints an invite link with the right permissions. |
+| "Configuration problem: …" and the bot exits | A channel list in `.env` has something that is not a numeric ID. The message names the setting. |
+| A roleplay channel "is missing permissions" | Give the bot's role the permissions named in the message for that channel. |
+| Replies are slow to start during a long read | Expected to a degree: a reply interrupts the batch in progress, but the model still has to read the scene. It should begin within seconds, not minutes. |
+| The PC becomes unresponsive when the model loads | Too much of the model is on the graphics card. Lower `gpu_layers` in `settings.local.toml`. Do not use `"auto"` on a card that also drives the display without `extra_args = ["-fitt", "2048"]`. |
+| A character has two sheets | `/notes merge` the duplicate into the one to keep. |
+| A note is on the wrong sheet, or wrong | `/notes move` or `/notes remove`. |
+| Notes look generally off after changing descriptions | `/notes rebuild`. |
