@@ -16,6 +16,7 @@ from discord.ext import commands, tasks
 
 from rp.collate import Collator, SourceMessage, chunk_messages
 from rp.docs import DocsStore
+from rp.progress import Progress, summary_line
 from settings import resolve_path
 
 
@@ -30,6 +31,7 @@ class Collation(commands.Cog):
         self._running = asyncio.Lock()
         self._unreadable = 0
         self._wake_run_done = False
+        self._progress: Progress | None = None
         self.last_totals: dict[str, int] = {}
         self.last_summary = "No collation run yet."
 
@@ -186,6 +188,8 @@ class Collation(commands.Cog):
                 # Dropping the request makes llama-server stop generating.
                 work.cancel()
                 await asyncio.gather(work, return_exceptions=True)
+            if self._progress:
+                self._progress.paused()
             self.logger.info("Paused note-taking to let a reply through")
 
     # --- the run ------------------------------------------------------------
@@ -195,6 +199,15 @@ class Collation(commands.Cog):
         async with self._running:
             totals = {"messages": 0, "characters": 0, "world": 0, "sources": 0}
             self._unreadable = 0
+            # The progress files describe the big read at start-up; a routine
+            # check that finds nothing new leaves them alone.
+            progress = Progress(self.docs.root)
+            show = not self._wake_run_done
+            progress.begin_survey() if show else progress.begin_survey_quietly()
+
+            # First pass: fetch what is waiting everywhere, so the total is
+            # known before the slow part starts. This uses no model time.
+            waiting = []
             for kind, channel_ids in self._sources().items():
                 for channel_id in channel_ids:
                     for source in await self._expand(channel_id):
@@ -203,23 +216,46 @@ class Collation(commands.Cog):
                         except discord.HTTPException as exc:
                             self.logger.warning(f"Cannot read a source: {exc}")
                             continue
+                        progress.surveyed(kind, len(messages), sum(len(m.text) for m in messages), show)
                         if not messages:
                             # Nothing usable, but remember how far we have looked.
                             if newest:
                                 self.collator.save_checkpoint(source.id, newest)
                             continue
-                        totals["sources"] += 1
-                        for chunk in chunk_messages(messages, self.cfg.chunk_chars):
-                            added = await self._ingest_politely(chunk, kind)
-                            self.collator.save_checkpoint(source.id, chunk[-1].id)
-                            totals["messages"] += len(chunk)
-                            totals["characters"] += added["characters"]
-                            totals["world"] += added["world"]
-                            self.logger.info(
-                                f"Collated {totals['messages']} messages so far "
-                                f"(+{added['characters']} character notes, +{added['world']} world notes)"
-                            )
-                        self.collator.save_checkpoint(source.id, newest)
+                        waiting.append((kind, source, messages, newest))
+            pending = sum(len(messages) for _, _, messages, _ in waiting)
+            self.logger.info(f"Survey: {pending} new messages in {len(waiting)} channels or threads")
+            show = show or pending > 0
+            if show:
+                progress.begin_reading()
+
+            # Second pass: the model turns each batch into notes.
+            self._progress = progress
+            for kind, source, messages, newest in waiting:
+                totals["sources"] += 1
+                for chunk in chunk_messages(messages, self.cfg.chunk_chars):
+                    added = await self._ingest_politely(chunk, kind)
+                    self.collator.save_checkpoint(source.id, chunk[-1].id)
+                    totals["messages"] += len(chunk)
+                    totals["characters"] += added["characters"]
+                    totals["world"] += added["world"]
+                    progress.batch_done(
+                        kind,
+                        len(chunk),
+                        sum(len(m.text) for m in chunk),
+                        added,
+                        len(self.docs.character_names()),
+                        len(self.docs.world_names()),
+                    )
+                    self.logger.info(
+                        f"Collated {totals['messages']} of {pending} messages "
+                        f"(+{added['characters']} character notes, +{added['world']} world notes). "
+                        + summary_line(progress.data)
+                    )
+                progress.source_done(kind)
+                self.collator.save_checkpoint(source.id, newest)
+            if show:
+                progress.finish()
             self.last_summary = (
                 f"Read {totals['messages']} new messages from {totals['sources']} channels or threads; "
                 f"added {totals['characters']} character notes and {totals['world']} world notes."
