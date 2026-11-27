@@ -346,19 +346,42 @@ class Collator:
         sections[CANON_TEXT] = (current + "\n\n" + addition).strip()
         path.write_text(render_sheet(title or name, sections), encoding="utf-8")
 
+    @staticmethod
+    def _halve(messages: list[SourceMessage]) -> tuple[list[SourceMessage], list[SourceMessage]] | None:
+        """Two smaller batches covering the same text, or None if it cannot sensibly be split."""
+        if len(messages) > 1:
+            middle = len(messages) // 2
+            return messages[:middle], messages[middle:]
+        only = messages[0]
+        text = only.text
+        if len(text) < 600:
+            return None
+        # Break one long message at the paragraph, line or sentence end nearest its middle.
+        middle = len(text) // 2
+        for separator in ("\n\n", "\n", ". "):
+            cuts = [m.end() for m in re.finditer(re.escape(separator), text)]
+            cuts = [c for c in cuts if len(text) * 0.2 < c < len(text) * 0.8]
+            if cuts:
+                cut = min(cuts, key=lambda c: abs(c - middle))
+                break
+        else:
+            cut = middle
+        parts = (text[:cut].strip(), text[cut:].strip())
+        return tuple([SourceMessage(only.id, only.source, only.author, p, only.is_proxy)] for p in parts)
+
     async def ingest(self, messages: list[SourceMessage], kind: str) -> dict[str, int]:
         """Extract notes from one batch of messages and merge them into the docs."""
         data, cut_off = await self.extract(messages, kind)
-        if cut_off and len(messages) > 1:
-            # The answer ran out of room, so part of the batch went unreported.
-            # Halve the batch and do each part on its own.
-            logger.info("Answer hit the token cap; splitting a batch of %d messages", len(messages))
-            middle = len(messages) // 2
-            first = await self.ingest(messages[:middle], kind)
-            second = await self.ingest(messages[middle:], kind)
-            return {key: first[key] + second[key] for key in first}
         if cut_off:
-            logger.warning("Answer for a single long message hit the token cap; kept the complete notes")
+            # The answer ran out of room, so part of the input went unreported.
+            # Halve the input and do each part on its own.
+            halves = self._halve(messages)
+            if halves:
+                logger.info("Answer hit the token cap; splitting the batch and redoing both parts")
+                first = await self.ingest(halves[0], kind)
+                second = await self.ingest(halves[1], kind)
+                return {key: first[key] + second[key] for key in first}
+            logger.warning("Answer for a short message hit the token cap; kept the complete notes")
         section = CANON_NOTES if kind == "canon" else OBSERVED
         added = {"characters": 0, "world": 0}
 
