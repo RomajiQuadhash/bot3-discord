@@ -136,6 +136,9 @@ class Roleplay(commands.GroupCog, name="rp"):
             if not msg.content:
                 continue
             if msg.author.id == self.bot.user.id:
+                # The bot's own small-print notices are not part of the scene.
+                if msg.content.startswith("-# "):
+                    continue
                 voice, text = self._voice_and_text(msg)
                 # Consecutive chunks of one long reply read as a single turn.
                 history.append(SceneMessage(voice, text, True))

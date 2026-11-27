@@ -10,6 +10,7 @@ import asyncio
 import logging
 
 import discord
+from decouple import config
 from discord import Interaction, app_commands
 from discord.ext import commands, tasks
 
@@ -28,6 +29,8 @@ class Collation(commands.Cog):
         self.logger = logging.getLogger(__name__)
         self._running = asyncio.Lock()
         self._unreadable = 0
+        self._wake_run_done = False
+        self.last_totals: dict[str, int] = {}
         self.last_summary = "No collation run yet."
 
     def _sources(self) -> dict[str, list[int]]:
@@ -59,8 +62,34 @@ class Collation(commands.Cog):
     async def periodic(self) -> None:
         try:
             await self.run()
+            if not self._wake_run_done and self.last_totals.get("messages"):
+                await self._announce_caught_up()
         except Exception:
             self.logger.exception("Collation run failed")
+        finally:
+            self._wake_run_done = True
+
+    async def _announce_caught_up(self) -> None:
+        """Say in the roleplay channel that the catch-up read has finished."""
+        if not self.cfg.announce_catch_up:
+            return
+        bot = self.bot
+        # With a list of roleplay channels, use the first; with "all" there is
+        # no obvious place, so fall back to the guide channel if one is set.
+        channel_id = min(bot.rp_channel_ids) if bot.rp_channel_ids else config(
+            "GUIDE_CHANNEL_ID", default=0, cast=lambda v: int(v) if v else 0
+        )
+        channel = bot.get_channel(channel_id) if channel_id else None
+        if channel is None:
+            self.logger.info("Catch-up finished; no channel to announce it in")
+            return
+        totals = self.last_totals
+        await channel.send(
+            f"-# Finished reading the server: {totals['messages']} new messages from "
+            f"{totals['sources']} channels and threads. I now have notes on "
+            f"{len(self.docs.character_names())} characters.",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
 
     @periodic.before_loop
     async def _wait_until_ready(self) -> None:
@@ -196,6 +225,7 @@ class Collation(commands.Cog):
                     f" Skipped {self._unreadable} channels the bot cannot view or read history in."
                 )
             self.logger.info(self.last_summary)
+            self.last_totals = totals
             if totals["messages"]:
                 self.bot.dispatch("docs_updated", totals)
             return self.last_summary
