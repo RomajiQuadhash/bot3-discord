@@ -103,6 +103,7 @@ permission, or to be the configured owner.
 |---|---|
 | `/notes show <name>` | Lists the notes on a character with a number beside each. Long sheets arrive as an attached file. |
 | `/notes remove <name> <number> [reason]` | Deletes that note. The bot will not file the same statement on that sheet again, even reworded. |
+| `/notes edit <name> <number> <text>` | Rewords a note that is nearly right, for example one in the wrong tense. Your wording replaces the bot's and is kept under "Owner's notes"; the old wording does not come back. |
 | `/notes move <name> <number> <to>` | Moves a note that is really about someone else. It lands under "Owner's notes" on the other sheet. |
 | `/notes add <name> <text>` | Adds a fact in your own words under "Owner's notes". |
 | `/notes merge <source> <into>` | Folds a duplicate sheet into the one to keep. The old name is filed under the kept sheet from then on. |

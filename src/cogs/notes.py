@@ -72,6 +72,20 @@ class Notes(commands.GroupCog, name="notes"):
         reply = f"Moved from **{name}** to **{to}**: {moved}" if moved else "There is no note with that number. Check /notes show."
         await i.response.send_message(f"-# {reply}"[:1900], ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
+    @app_commands.command(description="Reword a note that is nearly right. Your wording replaces the bot's.")
+    @app_commands.describe(name="Character, or 'world: Name'", number="The note's number from /notes show",
+                           text="The corrected note, as one sentence")
+    @app_commands.autocomplete(name=_names)
+    async def edit(self, i: Interaction, name: str, number: int, text: str) -> None:
+        if await self._denied(i):
+            return
+        old = notes.edit_note(self.docs, name, number, text)
+        reply = (
+            f"Reworded on **{name}**. Was: {old} Now: {' '.join(text.split())}"
+            if old else "There is no note with that number. Check /notes show."
+        )
+        await i.response.send_message(f"-# {reply}"[:1900], ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
     @app_commands.command(description="Add a note in your own words. It outranks what the bot gathered.")
     @app_commands.describe(name="Character, or 'world: Name'", text="The fact, as one sentence")
     @app_commands.autocomplete(name=_names)

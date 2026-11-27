@@ -123,6 +123,31 @@ def move_note(docs: DocsStore, name: str, number: int, to: str) -> str | None:
     return text
 
 
+def edit_note(docs: DocsStore, name: str, number: int, text: str) -> str | None:
+    """Replace note `number` with a corrected wording. Returns the old wording.
+
+    One of the owner's own notes is simply reworded. One of the bot's is
+    removed and remembered, so its wording does not return, and the corrected
+    version is kept with the owner's notes.
+    """
+    path, _ = target_path(docs, name)
+    notes = numbered(path)
+    if not 1 <= number <= len(notes):
+        return None
+    section, old = notes[number - 1]
+    text = " ".join(text.split())
+    if section == OWNER_NOTES:
+        title, sections = parse_sheet(path.read_text(encoding="utf-8"))
+        reworded = [text if n == old else n for n in _bullets(sections.get(OWNER_NOTES, ""))]
+        sections[OWNER_NOTES] = "\n".join(f"- {n}" for n in reworded)
+        _write(path, title, sections)
+        _log(docs, "edit", file=path.relative_to(docs.root).as_posix(), old=old, new=text)
+    else:
+        remove_note(docs, name, number, reason=f"reworded as: {text}")
+        add_note(docs, name, text)
+    return old
+
+
 def add_note(docs: DocsStore, name: str, text: str) -> None:
     """Add a note in the owner's own words. These outrank everything the bot gathered."""
     path, title = target_path(docs, name)
