@@ -62,6 +62,11 @@ ones created later, except those in `EXCLUDED_CHANNEL_IDS` and the canon
 channels. An excluded ID can be a channel, a thread or a whole category; the
 bot neither speaks in nor reads anything excluded.
 
+`LORE_CHANNEL_IDS` takes the same two forms and controls where the bot learns
+without speaking. For example, `RP_CHANNEL_IDS` set to one test channel and
+`LORE_CHANNEL_IDS=all` gives a bot that reads the whole server but only talks
+in that channel.
+
 Nobody tells the bot which character to play. Where it may roleplay, it
 behaves like a chat partner that knows the cast:
 

@@ -33,6 +33,10 @@ class Bot(commands.Bot):
         # Channels, threads or whole categories the bot never speaks in or reads.
         self.excluded_ids = self._id_set("EXCLUDED_CHANNEL_IDS")
         self.canon_channel_ids = self._id_set("CANON_CHANNEL_IDS")
+        # Extra channels to learn from without speaking in them; "all" works here too.
+        lore_setting = config("LORE_CHANNEL_IDS", default="").strip()
+        self.lore_everywhere = lore_setting.lower() in ("all", "*")
+        self.lore_channel_ids = set() if self.lore_everywhere else self._id_set("LORE_CHANNEL_IDS")
         self.llm: ChatBackend | None = None
         # The model serves one request at a time; replies and collation share it.
         self.llm_lock = asyncio.Lock()
@@ -56,7 +60,15 @@ class Bot(commands.Bot):
 
     @staticmethod
     def _id_set(name: str) -> set[int]:
-        return {int(x) for x in config(name, default="", cast=Csv()) if x}
+        entries = [x for x in config(name, default="", cast=Csv()) if x]
+        bad = [x for x in entries if not x.isdigit()]
+        if bad:
+            raise ValueError(
+                f"{len(bad)} of the {len(entries)} entries in {name} in .env "
+                "are not numeric IDs. Use comma-separated IDs"
+                + (", or the single word all." if name in ("RP_CHANNEL_IDS", "LORE_CHANNEL_IDS") else ".")
+            )
+        return {int(x) for x in entries}
 
     @contextlib.contextmanager
     def reply_priority(self):
@@ -81,16 +93,26 @@ class Bot(commands.Bot):
         }
         return bool(related & self.excluded_ids)
 
-    def is_rp_channel(self, channel) -> bool:
-        """May the bot roleplay in this channel or thread?"""
+    def is_open_channel(self, channel) -> bool:
+        """What "all" means: not excluded, and not a canon channel or inside a canon category.
+
+        Canon channels hold descriptions, not scenes.
+        """
         if self.is_excluded(channel):
             return False
-        own = {channel.id, getattr(channel, "parent_id", None)}
+        related = {
+            channel.id,
+            getattr(channel, "parent_id", None),
+            getattr(channel, "category_id", None),
+        }
+        return not (related & self.canon_channel_ids)
+
+    def is_rp_channel(self, channel) -> bool:
+        """May the bot roleplay in this channel or thread?"""
         if self.rp_everywhere:
-            # Canon channels (or a canon category) hold descriptions, not scenes.
-            category = getattr(channel, "category_id", None)
-            return not ((own | {category}) & self.canon_channel_ids)
-        return bool(own & self.rp_channel_ids)
+            return self.is_open_channel(channel)
+        own = {channel.id, getattr(channel, "parent_id", None)}
+        return not self.is_excluded(channel) and bool(own & self.rp_channel_ids)
 
     def _setup_logging(self) -> None:
         logging.basicConfig(
@@ -267,7 +289,10 @@ class Bot(commands.Bot):
 
 
 def main() -> None:
-    bot = Bot()
+    try:
+        bot = Bot()
+    except ValueError as e:
+        sys.exit(f"Configuration problem: {e}")
     token = config("DISCORD_TOKEN", default="")
     if not token:
         bot.logger.critical("DISCORD_TOKEN is empty. Fill it in .env first.")

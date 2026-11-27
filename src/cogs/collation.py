@@ -10,7 +10,6 @@ import asyncio
 import logging
 
 import discord
-from decouple import Csv, config
 from discord import Interaction, app_commands
 from discord.ext import commands, tasks
 
@@ -18,9 +17,6 @@ from rp.collate import Collator, SourceMessage, chunk_messages
 from rp.docs import DocsStore
 from settings import resolve_path
 
-
-def _ids(name: str) -> list[int]:
-    return [int(x) for x in config(name, default="", cast=Csv()) if x]
 
 
 class Collation(commands.Cog):
@@ -37,16 +33,15 @@ class Collation(commands.Cog):
     def _sources(self) -> dict[str, list[int]]:
         """Channel IDs to read, by kind. Worked out on every run, so channels
         created since the last run are picked up."""
-        canon = _ids("CANON_CHANNEL_IDS")
-        lore = _ids("LORE_CHANNEL_IDS")
-        if self.cfg.include_rp_channels:
-            if self.bot.rp_everywhere:
-                guild = self.bot.get_guild(self.bot.guild_id)
-                everywhere = [*guild.text_channels, *guild.forums] if guild else []
-                rp = [c.id for c in everywhere if self.bot.is_rp_channel(c)]
-            else:
-                rp = sorted(self.bot.rp_channel_ids)
-            lore += [c for c in rp if c not in lore]
+        bot = self.bot
+        canon = sorted(bot.canon_channel_ids)
+        learn_from_rp = self.cfg.include_rp_channels
+        if bot.lore_everywhere or (learn_from_rp and bot.rp_everywhere):
+            guild = bot.get_guild(bot.guild_id)
+            everywhere = [*guild.text_channels, *guild.forums] if guild else []
+            lore = [c.id for c in everywhere if bot.is_open_channel(c)]
+        else:
+            lore = sorted(bot.lore_channel_ids | (bot.rp_channel_ids if learn_from_rp else set()))
         # A channel listed as canon is never also read as roleplay.
         return {"canon": canon, "lore": [c for c in lore if c not in canon]}
 
