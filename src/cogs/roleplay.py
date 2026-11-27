@@ -52,8 +52,7 @@ class Roleplay(commands.GroupCog, name="rp"):
 
     # --- deciding whether to look closer -------------------------------------
     def _in_scope(self, channel: discord.abc.Messageable) -> bool:
-        ids = self.bot.rp_channel_ids
-        return channel.id in ids or getattr(channel, "parent_id", None) in ids
+        return self.bot.is_rp_channel(channel)
 
     def _replied_character(self, message: discord.Message) -> str:
         """The character behind the bot message this message replies to, if any."""

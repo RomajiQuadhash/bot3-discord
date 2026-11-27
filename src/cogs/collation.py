@@ -30,14 +30,25 @@ class Collation(commands.Cog):
         self.docs = DocsStore(resolve_path(bot.settings.paths.docs_dir))
         self.collator = Collator(self.docs, bot.llm, self.cfg)
         self.logger = logging.getLogger(__name__)
+        self._running = asyncio.Lock()
+        self._unreadable = 0
+        self.last_summary = "No collation run yet."
+
+    def _sources(self) -> dict[str, list[int]]:
+        """Channel IDs to read, by kind. Worked out on every run, so channels
+        created since the last run are picked up."""
         canon = _ids("CANON_CHANNEL_IDS")
         lore = _ids("LORE_CHANNEL_IDS")
         if self.cfg.include_rp_channels:
-            lore += [c for c in sorted(bot.rp_channel_ids) if c not in lore]
+            if self.bot.rp_everywhere:
+                guild = self.bot.get_guild(self.bot.guild_id)
+                everywhere = [*guild.text_channels, *guild.forums] if guild else []
+                rp = [c.id for c in everywhere if self.bot.is_rp_channel(c)]
+            else:
+                rp = sorted(self.bot.rp_channel_ids)
+            lore += [c for c in rp if c not in lore]
         # A channel listed as canon is never also read as roleplay.
-        self.sources = {"canon": canon, "lore": [c for c in lore if c not in canon]}
-        self._running = asyncio.Lock()
-        self.last_summary = "No collation run yet."
+        return {"canon": canon, "lore": [c for c in lore if c not in canon]}
 
     async def cog_load(self) -> None:
         if self.cfg.interval_minutes > 0:
@@ -82,17 +93,30 @@ class Collation(commands.Cog):
             self.logger.warning("Skipping a configured channel outside the configured server")
             return []
 
+        # A category stands for every text and forum channel inside it.
+        if isinstance(channel, discord.CategoryChannel):
+            members = [*channel.text_channels, *channel.forums]
+        else:
+            members = [channel]
+
         sources: list[discord.abc.Messageable] = []
-        if isinstance(channel, (discord.TextChannel, discord.Thread)):
-            sources.append(channel)
-        if isinstance(channel, (discord.TextChannel, discord.ForumChannel)):
-            sources.extend(channel.threads)
-            try:
-                async for thread in channel.archived_threads(limit=None):
-                    sources.append(thread)
-            except discord.HTTPException as exc:
-                self.logger.warning(f"Cannot list archived threads: {exc}")
-        return sources
+        for member in members:
+            if self.bot.is_excluded(member):
+                continue
+            access = member.permissions_for(member.guild.me)
+            if not (access.view_channel and access.read_message_history):
+                self._unreadable += 1
+                continue
+            if isinstance(member, (discord.TextChannel, discord.Thread)):
+                sources.append(member)
+            if isinstance(member, (discord.TextChannel, discord.ForumChannel)):
+                sources.extend(member.threads)
+                try:
+                    async for thread in member.archived_threads(limit=None):
+                        sources.append(thread)
+                except discord.HTTPException as exc:
+                    self.logger.warning(f"Cannot list archived threads: {exc}")
+        return [s for s in sources if not self.bot.is_excluded(s)]
 
     async def _new_messages(self, source, kind: str) -> tuple[list[SourceMessage], int | None]:
         """Usable messages since the checkpoint, and the newest message ID seen at all."""
@@ -122,7 +146,8 @@ class Collation(commands.Cog):
             return "A collation run is already in progress."
         async with self._running:
             totals = {"messages": 0, "characters": 0, "world": 0, "sources": 0}
-            for kind, channel_ids in self.sources.items():
+            self._unreadable = 0
+            for kind, channel_ids in self._sources().items():
                 for channel_id in channel_ids:
                     for source in await self._expand(channel_id):
                         try:
@@ -154,6 +179,10 @@ class Collation(commands.Cog):
                 f"Read {totals['messages']} new messages from {totals['sources']} channels or threads; "
                 f"added {totals['characters']} character notes and {totals['world']} world notes."
             )
+            if self._unreadable:
+                self.last_summary += (
+                    f" Skipped {self._unreadable} channels the bot cannot view or read history in."
+                )
             self.logger.info(self.last_summary)
             if totals["messages"]:
                 self.bot.dispatch("docs_updated", totals)

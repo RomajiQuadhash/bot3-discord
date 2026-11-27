@@ -24,7 +24,14 @@ class Bot(commands.Bot):
         self.bot_name = config("NAME", default="bot3")
         self.dev_id = config("DEV_ID", cast=int)
         self.guild_id = config("GUILD_ID", cast=int)
-        self.rp_channel_ids = {int(x) for x in config("RP_CHANNEL_IDS", default="", cast=Csv()) if x}
+        # RP_CHANNEL_IDS is a list of channels, or "all" for every channel in
+        # the server except the excluded ones and the canon channels.
+        rp_setting = config("RP_CHANNEL_IDS", default="").strip()
+        self.rp_everywhere = rp_setting.lower() in ("all", "*")
+        self.rp_channel_ids = set() if self.rp_everywhere else self._id_set("RP_CHANNEL_IDS")
+        # Channels, threads or whole categories the bot never speaks in or reads.
+        self.excluded_ids = self._id_set("EXCLUDED_CHANNEL_IDS")
+        self.canon_channel_ids = self._id_set("CANON_CHANNEL_IDS")
         self.llm: ChatBackend | None = None
         # The model serves one request at a time; replies and collation share it.
         self.llm_lock = asyncio.Lock()
@@ -39,6 +46,30 @@ class Bot(commands.Bot):
             case_insensitive=True,
             description=f"{self.bot_name} - a roleplay partner.",
         )
+
+    @staticmethod
+    def _id_set(name: str) -> set[int]:
+        return {int(x) for x in config(name, default="", cast=Csv()) if x}
+
+    def is_excluded(self, channel) -> bool:
+        """True for an excluded channel or thread, or anything inside an excluded one."""
+        related = {
+            channel.id,
+            getattr(channel, "parent_id", None),
+            getattr(channel, "category_id", None),
+        }
+        return bool(related & self.excluded_ids)
+
+    def is_rp_channel(self, channel) -> bool:
+        """May the bot roleplay in this channel or thread?"""
+        if self.is_excluded(channel):
+            return False
+        own = {channel.id, getattr(channel, "parent_id", None)}
+        if self.rp_everywhere:
+            # Canon channels (or a canon category) hold descriptions, not scenes.
+            category = getattr(channel, "category_id", None)
+            return not ((own | {category}) & self.canon_channel_ids)
+        return bool(own & self.rp_channel_ids)
 
     def _setup_logging(self) -> None:
         logging.basicConfig(
@@ -173,6 +204,20 @@ class Bot(commands.Bot):
             self.logger.error(
                 f"The bot is not a member of the server in GUILD_ID (it is in {len(self.guilds)} "
                 f"server(s)). Check the ID, or invite the bot with this link: {invite}"
+            )
+            return
+        if self.rp_everywhere:
+            channels = [c for c in guild.text_channels if self.is_rp_channel(c)]
+            usable = [
+                c for c in channels
+                if (p := c.permissions_for(guild.me)).view_channel
+                and p.send_messages
+                and p.read_message_history
+            ]
+            self.logger.info(
+                f"Roleplay is on in every channel except {len(self.excluded_ids)} excluded and "
+                f"{len(self.canon_channel_ids)} canon entries: {len(usable)} text channels usable, "
+                f"{len(channels) - len(usable)} not visible or not writable for the bot"
             )
             return
         for number, channel_id in enumerate(sorted(self.rp_channel_ids), start=1):

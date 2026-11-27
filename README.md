@@ -56,8 +56,14 @@ consistent with the scene.
 
 ## Who speaks, and when
 
-Nobody tells the bot which character to play. In the channels listed in
-`RP_CHANNEL_IDS` it behaves like a chat partner that knows the cast:
+`RP_CHANNEL_IDS` says where the bot may roleplay. It is either a list of
+channel IDs or the word `all`, meaning every channel in the server, including
+ones created later, except those in `EXCLUDED_CHANNEL_IDS` and the canon
+channels. An excluded ID can be a channel, a thread or a whole category; the
+bot neither speaks in nor reads anything excluded.
+
+Nobody tells the bot which character to play. Where it may roleplay, it
+behaves like a chat partner that knows the cast:
 
 - It reads the recent messages and replies when it is mentioned or replied
   to, when one of its characters is named, or when the person it was just
