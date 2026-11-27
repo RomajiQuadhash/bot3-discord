@@ -17,7 +17,11 @@ ctx_size = 8192
 # llama.cpp fit as many as free VRAM allows; forcing more than fits spills
 # into shared memory and is slower than running on the CPU.
 gpu_layers = "auto"
-threads = 4
+# Leave at least one physical core free, or the desktop starves while a
+# reply is being generated.
+threads = 3
+# Run llama-server below normal priority so other programs stay responsive.
+low_priority = true
 port = 8177
 # If set, talk to an already-running llama-server instead of starting one.
 external_url = ""

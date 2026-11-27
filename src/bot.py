@@ -69,6 +69,7 @@ class Bot(commands.Bot):
             threads=llama.threads,
             port=llama.port,
             extra_args=list(llama.extra_args),
+            low_priority=llama.low_priority,
             log_path=resolve_path(self.settings.paths.docs_dir) / "logs" / "llama-server.log",
         )
         self.logger.info(f"Loading {model.name} ...")

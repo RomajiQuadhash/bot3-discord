@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,11 +20,14 @@ class LlamaServerConfig:
     model: Path
     ctx_size: int = 8192
     gpu_layers: str = "auto"
-    threads: int = 4
+    threads: int = 3
     port: int = 8177
     host: str = "127.0.0.1"
     extra_args: list[str] = field(default_factory=list)
     log_path: Path | None = None
+    # Run below normal priority so the desktop (and Remote Desktop) stay
+    # responsive while every allotted core is busy generating.
+    low_priority: bool = True
 
     @property
     def base_url(self) -> str:
@@ -70,8 +74,15 @@ class LlamaServer:
 
         logger.info("Starting llama-server: %s", " ".join(cfg.command()))
         started = time.monotonic()
+        flags = 0
+        if cfg.low_priority and sys.platform == "win32":
+            flags = subprocess.BELOW_NORMAL_PRIORITY_CLASS
         self._proc = subprocess.Popen(
-            cfg.command(), cwd=cfg.exe.parent, stdout=out, stderr=subprocess.STDOUT
+            cfg.command(),
+            cwd=cfg.exe.parent,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            creationflags=flags,
         )
 
         async with aiohttp.ClientSession() as session:
