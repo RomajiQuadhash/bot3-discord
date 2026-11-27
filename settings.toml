@@ -73,7 +73,7 @@ chunk_chars = 5000
 max_tokens = 700
 # The first time a roleplay channel is read, only this many recent messages
 # are taken. Channels with the server's own descriptions are always read in full.
-first_run_lore_messages = 1500
+first_run_lore_messages = 400
 # When a notes section grows past this many entries, the model merges duplicates.
 consolidate_above = 60
 
