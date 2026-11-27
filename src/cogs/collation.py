@@ -1,0 +1,160 @@
+"""Read the configured channels since the last checkpoint and update the docs.
+
+Runs once when the bot wakes, then again on a timer. Each source (a channel
+or a thread) has its own checkpoint, saved after every batch, so an
+interrupted run resumes where it stopped.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+
+import discord
+from decouple import Csv, config
+from discord import Interaction, app_commands
+from discord.ext import commands, tasks
+
+from rp.collate import Collator, SourceMessage, chunk_messages
+from rp.docs import DocsStore
+from settings import resolve_path
+
+
+def _ids(name: str) -> list[int]:
+    return [int(x) for x in config(name, default="", cast=Csv()) if x]
+
+
+class Collation(commands.Cog):
+    def __init__(self, bot: commands.Bot) -> None:
+        self.bot = bot
+        self.cfg = bot.settings.collate
+        self.docs = DocsStore(resolve_path(bot.settings.paths.docs_dir))
+        self.collator = Collator(self.docs, bot.llm, self.cfg)
+        self.logger = logging.getLogger(__name__)
+        self.sources = {"canon": _ids("CANON_CHANNEL_IDS"), "lore": _ids("LORE_CHANNEL_IDS")}
+        self._running = asyncio.Lock()
+        self.last_summary = "No collation run yet."
+
+    async def cog_load(self) -> None:
+        if self.cfg.interval_minutes > 0:
+            self.periodic.change_interval(minutes=self.cfg.interval_minutes)
+            self.periodic.start()
+
+    async def cog_unload(self) -> None:
+        self.periodic.cancel()
+
+    # The first run of the loop happens as soon as the bot is ready: that is
+    # the catch-up on wake.
+    @tasks.loop(minutes=30)
+    async def periodic(self) -> None:
+        try:
+            await self.run()
+        except Exception:
+            self.logger.exception("Collation run failed")
+
+    @periodic.before_loop
+    async def _wait_until_ready(self) -> None:
+        await self.bot.wait_until_ready()
+
+    # --- finding sources ----------------------------------------------------
+    async def _expand(self, channel_id: int) -> list[discord.abc.Messageable]:
+        """A configured ID plus every thread under it, archived ones included."""
+        channel = self.bot.get_channel(channel_id)
+        if channel is None:
+            try:
+                channel = await self.bot.fetch_channel(channel_id)
+            except discord.HTTPException as exc:
+                self.logger.warning(f"Cannot open a configured channel: {exc}")
+                return []
+        if getattr(channel, "guild", None) is None or channel.guild.id != self.bot.guild_id:
+            self.logger.warning("Skipping a configured channel outside the configured server")
+            return []
+
+        sources: list[discord.abc.Messageable] = []
+        if isinstance(channel, (discord.TextChannel, discord.Thread)):
+            sources.append(channel)
+        if isinstance(channel, (discord.TextChannel, discord.ForumChannel)):
+            sources.extend(channel.threads)
+            try:
+                async for thread in channel.archived_threads(limit=None):
+                    sources.append(thread)
+            except discord.HTTPException as exc:
+                self.logger.warning(f"Cannot list archived threads: {exc}")
+        return sources
+
+    async def _new_messages(self, source, kind: str) -> tuple[list[SourceMessage], int | None]:
+        """Usable messages since the checkpoint, and the newest message ID seen at all."""
+        last_seen = self.collator.checkpoint().get(str(source.id))
+        after = discord.Object(id=last_seen) if last_seen else None
+        # On the very first read of a roleplay channel, take only the recent tail.
+        limit = self.cfg.first_run_lore_messages if (kind == "lore" and not after) else None
+        messages: list[SourceMessage] = []
+        newest: int | None = None
+        async for msg in source.history(limit=limit, after=after, oldest_first=after is not None):
+            newest = max(newest or 0, msg.id)
+            # The bot's own replies are never treated as a source of facts.
+            if not msg.content or msg.author.id == self.bot.user.id:
+                continue
+            is_proxy = msg.webhook_id is not None
+            if msg.author.bot and not is_proxy:
+                continue
+            messages.append(
+                SourceMessage(msg.id, source.name, msg.author.display_name, msg.clean_content, is_proxy)
+            )
+        messages.sort(key=lambda m: m.id)
+        return messages, newest
+
+    # --- the run ------------------------------------------------------------
+    async def run(self) -> str:
+        if self._running.locked():
+            return "A collation run is already in progress."
+        async with self._running:
+            totals = {"messages": 0, "characters": 0, "world": 0, "sources": 0}
+            for kind, channel_ids in self.sources.items():
+                for channel_id in channel_ids:
+                    for source in await self._expand(channel_id):
+                        try:
+                            messages, newest = await self._new_messages(source, kind)
+                        except discord.HTTPException as exc:
+                            self.logger.warning(f"Cannot read a source: {exc}")
+                            continue
+                        if not messages:
+                            # Nothing usable, but remember how far we have looked.
+                            if newest:
+                                self.collator.save_checkpoint(source.id, newest)
+                            continue
+                        totals["sources"] += 1
+                        for chunk in chunk_messages(messages, self.cfg.chunk_chars):
+                            # Take the model only for one batch at a time, so
+                            # roleplay replies can slot in between batches.
+                            async with self.bot.llm_lock:
+                                added = await self.collator.ingest(chunk, kind)
+                            self.collator.save_checkpoint(source.id, chunk[-1].id)
+                            totals["messages"] += len(chunk)
+                            totals["characters"] += added["characters"]
+                            totals["world"] += added["world"]
+                            self.logger.info(
+                                f"Collated {totals['messages']} messages so far "
+                                f"(+{added['characters']} character notes, +{added['world']} world notes)"
+                            )
+                        self.collator.save_checkpoint(source.id, newest)
+            self.last_summary = (
+                f"Read {totals['messages']} new messages from {totals['sources']} channels or threads; "
+                f"added {totals['characters']} character notes and {totals['world']} world notes."
+            )
+            self.logger.info(self.last_summary)
+            if totals["messages"]:
+                self.bot.dispatch("docs_updated", totals)
+            return self.last_summary
+
+    @app_commands.command(name="collate", description="Read new messages now and update the notes.")
+    async def collate(self, i: Interaction) -> None:
+        if not (i.user.guild_permissions.manage_messages or i.user.id == self.bot.dev_id):
+            await i.response.send_message("-# You do not have permission to do that.", ephemeral=True)
+            return
+        await i.response.defer(ephemeral=True, thinking=True)
+        summary = await self.run()
+        await i.followup.send(f"-# {summary}", ephemeral=True)
+
+
+async def setup(bot: commands.Bot) -> None:
+    await bot.add_cog(Collation(bot))

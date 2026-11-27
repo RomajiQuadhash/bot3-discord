@@ -48,6 +48,19 @@ world_chars = 4000
 other_sheet_chars = 1200
 max_other_characters = 3
 
+[collate]
+# Minutes between checks for new messages after the catch-up on wake. 0 = only on wake.
+interval_minutes = 30
+# Size of one batch of messages handed to the model, in characters.
+chunk_chars = 5000
+# Cap on the model's answer for one batch, in tokens.
+max_tokens = 700
+# The first time a roleplay channel is read, only this many recent messages
+# are taken. Channels with the server's own descriptions are always read in full.
+first_run_lore_messages = 1500
+# When a notes section grows past this many entries, the model merges duplicates.
+consolidate_above = 60
+
 [paths]
 # Where the bot keeps its world/character docs, checkpoint and output file.
 docs_dir = "data"

@@ -1,0 +1,296 @@
+"""Turn server messages into world and character notes in the docs folder.
+
+Two kinds of source are handled differently:
+
+- "canon": channels where the server's own descriptions live. These are
+  authoritative. Facts go under "Canon notes", and when a batch is about a
+  single character its text is also kept word for word under
+  "Canon description", so the model later reads the owner's own wording.
+- "lore": roleplay channels. Only durable facts are kept, under
+  "Observed in roleplay", and they never overwrite canon.
+
+This module knows nothing about Discord: it takes plain SourceMessage objects,
+so it can be exercised with made-up transcripts.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from rp.docs import DocsStore, slugify
+from services.llm import ChatBackend, GenParams
+
+logger = logging.getLogger(__name__)
+
+CANON_TEXT = "Canon description"
+CANON_NOTES = "Canon notes"
+OBSERVED = "Observed in roleplay"
+SECTION_ORDER = [CANON_TEXT, CANON_NOTES, OBSERVED]
+
+EXTRACT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "characters": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "facts": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["name", "facts"],
+            },
+        },
+        "world": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["characters", "world"],
+}
+
+COMMON_RULES = """\
+Rules:
+- Each fact is one complete sentence that makes sense on its own and names who or what it is about.
+- Keep specifics: appearance, personality, way of speaking, abilities and limits, relationships, \
+history, possessions, and which outside story a character is a copy of.
+- World facts cover places, rules of the setting, factions, technology and past events.
+- Use each character's full name as written. Do not invent anything that is not in the text.
+- Lines marked [player] were posted by a person; the poster is not a character. Lines marked \
+[character] were posted in the voice of the named character.
+- Answer with JSON only: {"characters": [{"name": "...", "facts": ["..."]}], "world": ["..."]}"""
+
+INSTRUCTIONS = {
+    "canon": (
+        "You keep reference notes for a roleplay server. The text below was written by the "
+        "server's owner to describe the setting and its characters, and it is authoritative. "
+        "Extract every durable detail, thoroughly.\n\n" + COMMON_RULES
+    ),
+    "lore": (
+        "You keep reference notes for a roleplay server. The text below is roleplay between "
+        "players. Extract only facts that would still matter in a later scene: lasting traits, "
+        "relationships, possessions, places and events with consequences. Ignore moment-to-moment "
+        "actions and small talk. If nothing durable was established, return empty lists. A few "
+        "solid facts are better than many weak ones.\n\n" + COMMON_RULES
+    ),
+}
+
+CONSOLIDATE_INSTRUCTIONS = (
+    "Below is a list of notes about one subject from a roleplay server. Rewrite it as a shorter "
+    "list: merge duplicates and near-duplicates, keep every distinct specific detail, drop nothing "
+    "that is unique, and where two notes conflict keep the later one. Each note stays one complete "
+    'sentence. Answer with JSON only: {"facts": ["..."]}'
+)
+CONSOLIDATE_SCHEMA = {
+    "type": "object",
+    "properties": {"facts": {"type": "array", "items": {"type": "string"}}},
+    "required": ["facts"],
+}
+
+
+@dataclass(frozen=True)
+class SourceMessage:
+    id: int
+    source: str  # channel or thread name, for the transcript header
+    author: str
+    text: str
+    is_proxy: bool = False  # posted through a character-proxy webhook
+
+
+# --- sheet files ------------------------------------------------------------
+def parse_sheet(text: str) -> tuple[str, dict[str, str]]:
+    """Split a sheet into its title and its '## ' sections, in file order."""
+    title = ""
+    sections: dict[str, str] = {}
+    current: str | None = None
+    preamble: list[str] = []
+    for line in text.splitlines():
+        if line.startswith("# ") and not title and current is None:
+            title = line[2:].strip()
+        elif line.startswith("## "):
+            current = line[3:].strip()
+            sections.setdefault(current, "")
+        elif current is None:
+            preamble.append(line)
+        else:
+            sections[current] += line + "\n"
+    # Text a person wrote straight under the title counts as canon description.
+    loose = "\n".join(preamble).strip()
+    if loose:
+        sections[CANON_TEXT] = (loose + "\n\n" + sections.get(CANON_TEXT, "")).strip()
+    return title, {name: body.strip() for name, body in sections.items()}
+
+
+def render_sheet(title: str, sections: dict[str, str]) -> str:
+    ordered = [s for s in SECTION_ORDER if sections.get(s)]
+    ordered += [s for s in sections if s not in SECTION_ORDER and sections[s]]
+    parts = [f"# {title}"] + [f"## {name}\n\n{sections[name]}" for name in ordered]
+    return "\n\n".join(parts) + "\n"
+
+
+def _bullets(body: str) -> list[str]:
+    return [line[2:].strip() for line in body.splitlines() if line.startswith("- ")]
+
+
+def _tokens(fact: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", fact.lower()))
+
+
+def merge_facts(existing: list[str], new: list[str]) -> tuple[list[str], int]:
+    """Append facts that are not already present, exactly or nearly."""
+    merged = list(existing)
+    seen = [_tokens(f) for f in merged]
+    added = 0
+    for fact in new:
+        fact = " ".join(fact.split())
+        tokens = _tokens(fact)
+        if len(tokens) < 3:
+            continue
+        if any(len(tokens & s) / len(tokens | s) >= 0.8 for s in seen):
+            continue
+        merged.append(fact)
+        seen.append(tokens)
+        added += 1
+    return merged, added
+
+
+def parse_json_reply(text: str) -> dict:
+    """Parse a model's JSON answer, tolerating code fences or stray prose."""
+    match = re.search(r"\{.*\}", text, re.DOTALL)
+    if not match:
+        return {}
+    try:
+        data = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def chunk_messages(messages: list[SourceMessage], max_chars: int) -> list[list[SourceMessage]]:
+    chunks: list[list[SourceMessage]] = []
+    current: list[SourceMessage] = []
+    size = 0
+    for msg in messages:
+        if current and size + len(msg.text) > max_chars:
+            chunks.append(current)
+            current, size = [], 0
+        current.append(msg)
+        size += len(msg.text) + 20
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def transcript(messages: list[SourceMessage], max_chars: int) -> str:
+    lines = [f"(from: {messages[0].source})"]
+    for msg in messages:
+        tag = "[character]" if msg.is_proxy else "[player]"
+        lines.append(f"{tag} {msg.author}: {msg.text[:max_chars]}")
+    return "\n".join(lines)
+
+
+class Collator:
+    def __init__(self, docs: DocsStore, llm: ChatBackend, cfg) -> None:
+        self.docs = docs
+        self.llm = llm
+        self.cfg = cfg  # the [collate] settings section
+        self._checkpoint_path = docs.root / "state" / "checkpoint.json"
+
+    # --- checkpoint ---------------------------------------------------------
+    def checkpoint(self) -> dict[str, int]:
+        if not self._checkpoint_path.exists():
+            return {}
+        return json.loads(self._checkpoint_path.read_text(encoding="utf-8"))
+
+    def save_checkpoint(self, source_id: int, last_message_id: int) -> None:
+        data = self.checkpoint()
+        data[str(source_id)] = last_message_id
+        self._checkpoint_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    # --- model calls --------------------------------------------------------
+    async def _ask(self, instructions: str, content: str, schema: dict) -> dict:
+        result = await self.llm.chat(
+            [{"role": "system", "content": instructions}, {"role": "user", "content": content}],
+            GenParams(
+                max_tokens=self.cfg.max_tokens,
+                temperature=0.2,
+                top_p=0.9,
+                repeat_penalty=1.0,
+                json_schema=schema,
+            ),
+        )
+        return parse_json_reply(result.text)
+
+    async def extract(self, messages: list[SourceMessage], kind: str) -> dict:
+        data = await self._ask(
+            INSTRUCTIONS[kind], transcript(messages, self.cfg.chunk_chars), EXTRACT_SCHEMA
+        )
+        characters = [
+            c
+            for c in data.get("characters", [])
+            if isinstance(c, dict) and str(c.get("name", "")).strip() and c.get("facts")
+        ]
+        return {"characters": characters, "world": [str(f) for f in data.get("world", [])]}
+
+    # --- writing docs -------------------------------------------------------
+    def _resolve_name(self, name: str) -> str:
+        """Map a name onto an existing sheet when it clearly means the same character."""
+        name = " ".join(name.split())
+        known = self.docs.character_names()
+        for existing in known:
+            if slugify(existing) == slugify(name):
+                return existing
+        words = _tokens(name)
+        matches = [k for k in known if words and (words <= _tokens(k) or _tokens(k) <= words)]
+        return matches[0] if len(matches) == 1 else name
+
+    async def _add_facts(self, path: Path, title: str, section: str, facts: list[str]) -> int:
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+        old_title, sections = parse_sheet(text)
+        merged, added = merge_facts(_bullets(sections.get(section, "")), facts)
+        if not added:
+            return 0
+        if len(merged) > self.cfg.consolidate_above:
+            merged = await self._consolidate(merged)
+        sections[section] = "\n".join(f"- {fact}" for fact in merged)
+        path.write_text(render_sheet(old_title or title, sections), encoding="utf-8")
+        return added
+
+    async def _consolidate(self, facts: list[str]) -> list[str]:
+        data = await self._ask(
+            CONSOLIDATE_INSTRUCTIONS, "\n".join(f"- {f}" for f in facts), CONSOLIDATE_SCHEMA
+        )
+        shorter = [str(f).strip() for f in data.get("facts", []) if str(f).strip()]
+        # Keep the original list if the model returned something implausibly small.
+        return shorter if len(shorter) >= len(facts) // 4 else facts
+
+    def _add_canon_text(self, name: str, messages: list[SourceMessage]) -> None:
+        path = self.docs.root / "characters" / f"{slugify(name)}.md"
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+        title, sections = parse_sheet(text)
+        addition = "\n\n".join(m.text.strip() for m in messages)
+        current = sections.get(CANON_TEXT, "")
+        if addition in current:
+            return
+        sections[CANON_TEXT] = (current + "\n\n" + addition).strip()
+        path.write_text(render_sheet(title or name, sections), encoding="utf-8")
+
+    async def ingest(self, messages: list[SourceMessage], kind: str) -> dict[str, int]:
+        """Extract notes from one batch of messages and merge them into the docs."""
+        data = await self.extract(messages, kind)
+        section = CANON_NOTES if kind == "canon" else OBSERVED
+        added = {"characters": 0, "world": 0}
+
+        names = [self._resolve_name(c["name"]) for c in data["characters"]]
+        if kind == "canon" and len(names) == 1:
+            self._add_canon_text(names[0], messages)
+        for name, character in zip(names, data["characters"]):
+            path = self.docs.root / "characters" / f"{slugify(name)}.md"
+            added["characters"] += await self._add_facts(
+                path, name, section, [str(f) for f in character["facts"]]
+            )
+        if data["world"]:
+            added["world"] += await self._add_facts(
+                self.docs.root / "world.md", "World", section, data["world"]
+            )
+        return added
