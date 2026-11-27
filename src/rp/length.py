@@ -1,6 +1,7 @@
 """Decide how long a reply should be, and tidy replies that ran over."""
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from statistics import median
@@ -17,8 +18,6 @@ ORDER = ["brief", "short", "medium", "long"]
 # Rough conversion for English prose, and headroom so replies can end naturally.
 TOKENS_PER_WORD = 1.35
 HEADROOM = 1.5
-# Seconds of the time budget held back for reading the prompt.
-PROMPT_RESERVE_SECONDS = 6.0
 
 # A partner asking for scenery wants more than their own message length back.
 EXPANSIVE_CUES = re.compile(
@@ -36,17 +35,19 @@ class LengthPlan:
 
 
 def _nearest_preset(words: float) -> str:
-    return min(ORDER, key=lambda name: abs(PRESETS[name][0] - words))
+    # Compare by ratio, not difference: 40 words is nearer to 60 than to 25.
+    words = max(words, 1.0)
+    return min(ORDER, key=lambda name: abs(math.log(PRESETS[name][0] / words)))
 
 
 def _auto_mode(partner_texts: list[str]) -> str:
-    """Mirror the scene: weight the latest partner message, steadied by the few before it."""
+    """Mirror the scene: match the latest partner message, lifted by longer ones before it."""
     if not partner_texts:
         return "medium"
     counts = [len(text.split()) for text in partner_texts[-4:]]
     latest = counts[-1]
     earlier = counts[:-1]
-    blended = 0.6 * latest + 0.4 * median(earlier) if earlier else float(latest)
+    blended = max(latest, 0.7 * latest + 0.3 * median(earlier)) if earlier else float(latest)
     mode = _nearest_preset(blended)
     if EXPANSIVE_CUES.search(partner_texts[-1]) and mode != "long":
         mode = ORDER[ORDER.index(mode) + 1]
@@ -54,32 +55,26 @@ def _auto_mode(partner_texts: list[str]) -> str:
 
 
 def plan_length(
-    mode: str,
-    partner_texts: list[str],
-    tokens_per_second: float | None = None,
-    max_seconds: float | None = None,
+    mode: str, partner_texts: list[str], budget_tokens: int | None = None
 ) -> LengthPlan:
     """Resolve a length mode into a word target, a token cap and an instruction.
 
-    `mode` is a preset name or "auto". When the measured generation speed and a
-    time budget are given, the target shrinks so the reply can finish in time
-    instead of being cut off.
+    `mode` is a preset name or "auto". `budget_tokens` is how many tokens the
+    model can write in the time allowed (see services.llm.Pace); when given,
+    the plan steps down a preset rather than letting the reply be cut off.
     """
     resolved = _auto_mode(partner_texts) if mode == "auto" else mode
     if resolved not in PRESETS:
         raise ValueError(f"Unknown length mode: {mode!r}")
 
-    if tokens_per_second and max_seconds:
-        budget = int(tokens_per_second * max(max_seconds - PROMPT_RESERVE_SECONDS, 1.0))
-        while resolved != "brief" and PRESETS[resolved][0] * TOKENS_PER_WORD > budget:
+    if budget_tokens is not None:
+        while resolved != "brief" and PRESETS[resolved][0] * TOKENS_PER_WORD > budget_tokens:
             resolved = ORDER[ORDER.index(resolved) - 1]
-    else:
-        budget = None
 
     target_words, instruction = PRESETS[resolved]
     max_tokens = int(target_words * TOKENS_PER_WORD * HEADROOM) + 24
-    if budget is not None:
-        max_tokens = max(min(max_tokens, budget), 32)
+    if budget_tokens is not None:
+        max_tokens = max(min(max_tokens, budget_tokens), 32)
     return LengthPlan(resolved, target_words, max_tokens, instruction)
 
 

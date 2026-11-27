@@ -39,6 +39,9 @@ history_messages = 30
 # Seconds to wait after a message before replying, so bursts and proxied
 # (deleted-and-reposted) messages settle first.
 debounce_seconds = 2.0
+# Smallest reply the time budget may force, in tokens. The first reply in a
+# scene has to read the whole prompt and can overrun; it still gets this much.
+min_reply_tokens = 90
 # Character limits on what goes into the prompt.
 sheet_chars = 6000
 world_chars = 4000

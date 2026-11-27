@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import sys
 from pathlib import Path
@@ -25,6 +26,8 @@ class Bot(commands.Bot):
         self.guild_id = config("GUILD_ID", cast=int)
         self.rp_channel_ids = {int(x) for x in config("RP_CHANNEL_IDS", default="", cast=Csv()) if x}
         self.llm: ChatBackend | None = None
+        # The model serves one request at a time; replies and collation share it.
+        self.llm_lock = asyncio.Lock()
         self._llama_server: LlamaServer | None = None
 
         # Message content is the only privileged intent the bot needs.

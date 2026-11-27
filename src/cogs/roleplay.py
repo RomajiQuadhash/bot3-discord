@@ -35,10 +35,7 @@ class Roleplay(commands.GroupCog, name="rp"):
         self.cfg = bot.settings
         self.docs = DocsStore(resolve_path(self.cfg.paths.docs_dir))
         self.logger = logging.getLogger(__name__)
-        # One generation at a time: the model serves a single slot.
-        self._gen_lock = asyncio.Lock()
         self._waiting: dict[int, asyncio.Task] = {}
-        self._tokens_per_second: float | None = None
 
     # --- deciding whether to reply ------------------------------------------
     def _in_scope(self, channel: discord.abc.Messageable) -> bool:
@@ -117,12 +114,9 @@ class Roleplay(commands.GroupCog, name="rp"):
     async def _reply(self, channel: discord.abc.Messageable) -> None:
         settings = self.docs.channel(channel.id)
         character = settings.character
-        async with self._gen_lock, channel.typing():
+        async with self.bot.llm_lock, channel.typing():
             history = await self._scene_history(channel)
             partner_texts = [m.text for m in history if not m.is_bot]
-            plan = plan_length(
-                settings.length, partner_texts, self._tokens_per_second, self.cfg.llm.max_seconds
-            )
             system = build_system_prompt(
                 character,
                 self.docs.character_sheet(character, self.cfg.rp.sheet_chars),
@@ -130,7 +124,19 @@ class Roleplay(commands.GroupCog, name="rp"):
                 self.docs.world(self.cfg.rp.world_chars),
                 self._others_present(character, history),
             )
-            messages = build_messages(system, character, history, plan, self.cfg.llama.ctx_size)
+            # Plan once to see the prompt, ask how much can be written in the
+            # time left after reading it, then plan again within that budget.
+            ctx_size = self.cfg.llama.ctx_size
+            draft = build_messages(
+                system, character, history, plan_length(settings.length, partner_texts), ctx_size
+            )
+            budget = self.bot.llm.pace.budget_tokens(draft, self.cfg.llm.max_seconds)
+            if budget is not None:
+                # When reading a fresh prompt eats the whole budget, a late
+                # reply of usable size beats a late fragment.
+                budget = max(budget, self.cfg.rp.min_reply_tokens)
+            plan = plan_length(settings.length, partner_texts, budget)
+            messages = build_messages(system, character, history, plan, ctx_size)
             sampling = self.cfg.sampling
             result = await self.bot.llm.chat(
                 messages,
@@ -151,15 +157,12 @@ class Roleplay(commands.GroupCog, name="rp"):
             self.logger.warning("Model returned an empty reply")
             return
 
-        if result.tokens_per_second:
-            previous = self._tokens_per_second
-            self._tokens_per_second = (
-                result.tokens_per_second
-                if previous is None
-                else 0.7 * previous + 0.3 * result.tokens_per_second
-            )
         for start in range(0, len(text), DISCORD_LIMIT):
             await channel.send(text[start : start + DISCORD_LIMIT])
+        if result.seconds > self.cfg.llm.max_seconds:
+            self.logger.warning(
+                f"Reply took {result.seconds:.0f}s, over the {self.cfg.llm.max_seconds}s budget"
+            )
         speed = f"{result.tokens_per_second:.1f} tok/s" if result.tokens_per_second else "n/a"
         self.docs.append_output(
             character,
