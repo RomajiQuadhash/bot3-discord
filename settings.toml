@@ -29,6 +29,18 @@ top_p = 0.95
 min_p = 0.05
 repeat_penalty = 1.08
 
+[rp]
+# How many recent channel messages make up the scene the model sees.
+history_messages = 30
+# Seconds to wait after a message before replying, so bursts and proxied
+# (deleted-and-reposted) messages settle first.
+debounce_seconds = 2.0
+# Character limits on what goes into the prompt.
+sheet_chars = 6000
+world_chars = 4000
+other_sheet_chars = 1200
+max_other_characters = 3
+
 [paths]
 # Where the bot keeps its world/character docs, checkpoint and output file.
 docs_dir = "data"
