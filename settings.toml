@@ -76,7 +76,7 @@ interval_minutes = 30
 # Also learn from the channels the bot roleplays in (never from its own replies).
 include_rp_channels = true
 # Size of one batch of messages handed to the model, in characters.
-chunk_chars = 5000
+chunk_chars = 3500
 # Cap on the model's answer for one batch, in tokens.
 max_tokens = 700
 # The first time a roleplay channel is read, only this many recent messages

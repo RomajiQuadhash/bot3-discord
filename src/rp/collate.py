@@ -185,13 +185,48 @@ def merge_facts(existing: list[str], new: list[str]) -> tuple[list[str], int]:
     return merged, added
 
 
+def _complete_json(text: str) -> str:
+    """The JSON object in `text`, closed off properly if it was cut short.
+
+    An answer that hits the token cap stops mid-string. Everything up to the
+    last complete list item or closed bracket is still good, so keep that and
+    close whatever was left open.
+    """
+    start = text.find("{")
+    if start < 0:
+        return ""
+    stack: list[str] = []
+    in_string = escaped = False
+    good_end, good_stack = -1, []
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+                if stack and stack[-1] == "[":  # a finished item of a list
+                    good_end, good_stack = i + 1, list(stack)
+        elif ch == '"':
+            in_string = True
+        elif ch in "{[":
+            stack.append(ch)
+        elif ch in "}]" and stack:
+            stack.pop()
+            good_end, good_stack = i + 1, list(stack)
+            if not stack:
+                return text[start : i + 1]
+    if good_end < 0:
+        return ""
+    return text[start:good_end] + "".join("}" if c == "{" else "]" for c in reversed(good_stack))
+
+
 def parse_json_reply(text: str) -> dict:
-    """Parse a model's JSON answer, tolerating code fences or stray prose."""
-    match = re.search(r"\{.*\}", text, re.DOTALL)
-    if not match:
-        return {}
+    """Parse a model's JSON answer, tolerating code fences, stray prose or a cut-off end."""
     try:
-        data = json.loads(match.group(0))
+        data = json.loads(_complete_json(text))
     except json.JSONDecodeError:
         return {}
     return data if isinstance(data, dict) else {}
@@ -239,7 +274,8 @@ class Collator:
         self._checkpoint_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
     # --- model calls --------------------------------------------------------
-    async def _ask(self, instructions: str, content: str, schema: dict) -> dict:
+    async def _ask(self, instructions: str, content: str, schema: dict) -> tuple[dict, bool]:
+        """The model's parsed answer, and whether it was cut off at the token cap."""
         result = await self.llm.chat(
             [{"role": "system", "content": instructions}, {"role": "user", "content": content}],
             GenParams(
@@ -250,10 +286,13 @@ class Collator:
                 json_schema=schema,
             ),
         )
-        return parse_json_reply(result.text)
+        data = parse_json_reply(result.text)
+        if not data:
+            logger.warning("Could not read the model's answer for a batch (%d tokens)", result.completion_tokens)
+        return data, result.truncated
 
-    async def extract(self, messages: list[SourceMessage], kind: str) -> dict:
-        data = await self._ask(
+    async def extract(self, messages: list[SourceMessage], kind: str) -> tuple[dict, bool]:
+        data, cut_off = await self._ask(
             INSTRUCTIONS[kind], transcript(messages, self.cfg.chunk_chars), EXTRACT_SCHEMA
         )
         characters = [
@@ -261,7 +300,8 @@ class Collator:
             for c in data.get("characters", [])
             if isinstance(c, dict) and str(c.get("name", "")).strip() and c.get("facts")
         ]
-        return {"characters": characters, "world": [str(f) for f in data.get("world", [])]}
+        world = [str(f) for f in data.get("world", []) if isinstance(f, str)]
+        return {"characters": characters, "world": world}, cut_off
 
     # --- writing docs -------------------------------------------------------
     def _resolve_name(self, name: str) -> str:
@@ -288,7 +328,7 @@ class Collator:
         return added
 
     async def _consolidate(self, facts: list[str]) -> list[str]:
-        data = await self._ask(
+        data, _ = await self._ask(
             CONSOLIDATE_INSTRUCTIONS, "\n".join(f"- {f}" for f in facts), CONSOLIDATE_SCHEMA
         )
         shorter = [str(f).strip() for f in data.get("facts", []) if str(f).strip()]
@@ -308,7 +348,17 @@ class Collator:
 
     async def ingest(self, messages: list[SourceMessage], kind: str) -> dict[str, int]:
         """Extract notes from one batch of messages and merge them into the docs."""
-        data = await self.extract(messages, kind)
+        data, cut_off = await self.extract(messages, kind)
+        if cut_off and len(messages) > 1:
+            # The answer ran out of room, so part of the batch went unreported.
+            # Halve the batch and do each part on its own.
+            logger.info("Answer hit the token cap; splitting a batch of %d messages", len(messages))
+            middle = len(messages) // 2
+            first = await self.ingest(messages[:middle], kind)
+            second = await self.ingest(messages[middle:], kind)
+            return {key: first[key] + second[key] for key in first}
+        if cut_off:
+            logger.warning("Answer for a single long message hit the token cap; kept the complete notes")
         section = CANON_NOTES if kind == "canon" else OBSERVED
         added = {"characters": 0, "world": 0}
 
