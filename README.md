@@ -46,12 +46,34 @@ Everything the bot knows about the world lives under `paths.docs_dir`:
 | `premise.md` | The setting in a few paragraphs |
 | `world.md` | World notes |
 | `characters/<name>.md` | One sheet per character, starting with a `# Name` heading |
-| `state/channels.json` | Which character the bot plays in which channel |
+| `state/channels.json` | Per-channel reply mode, length and optional pinned character |
+| `state/voices.json` | Which character each recent bot message was spoken as |
 | `state/checkpoint.json` | Last message read in each channel and thread |
 | `output/rp_output.md` | Every reply the bot has written, with model and timing |
 
-A character with no sheet can still be played; the bot improvises and stays
+A character with no sheet can still be voiced; the bot improvises and stays
 consistent with the scene.
+
+## Who speaks, and when
+
+Nobody tells the bot which character to play. In the channels listed in
+`RP_CHANNEL_IDS` it behaves like a chat partner that knows the cast:
+
+- It reads the recent messages and replies when it is mentioned or replied
+  to, when one of its characters is named, or when the person it was just
+  talking to carries on. A bystander's remark, or a line marked out of
+  character (`((...))`, `//`, `ooc`), does not draw a reply.
+- It answers as whoever was named, or carries on as the character it was
+  already voicing. When the scene does not make that clear, the model is given
+  the characters present and chooses for itself, including a minor character
+  of its own invention or a narrator.
+- Any character a person is playing in the scene is off limits, even if the
+  bot has a sheet for them. Posts made through character-proxy webhooks count
+  as people.
+- Each reply carries the speaker's name in bold above it (`rp.name_tag`).
+
+This step uses no extra model call. `/rp pin` remains for the rare scene where
+you want to force one character.
 
 ## How the bot learns the server
 
@@ -65,7 +87,9 @@ the channels named in `.env` and updates the docs folder:
   for word under **Canon description**.
 - `LORE_CHANNEL_IDS` are roleplay channels. Only durable facts are kept, under
   **Observed in roleplay**, and they never replace canon. The bot's own
-  replies are not used as a source.
+  replies are not used as a source. The channels the bot roleplays in are
+  read this way too unless `collate.include_rp_channels` is turned off, so it
+  keeps learning from the scenes it takes part in.
 
 Each sheet puts canon first, so when a prompt has to be cut to size it is the
 roleplay observations that are dropped. Sheets are plain Markdown: edit them
@@ -82,10 +106,10 @@ Changing settings requires the Manage Messages permission.
 
 | Command | Effect |
 |---|---|
-| `/rp play <character>` | Play a character in this channel |
-| `/rp stop` | Stop roleplaying in this channel |
+| `/rp respond <conversational, addressed, always, off>` | When to reply. `conversational` (default) also keeps an exchange going; `addressed` needs a mention, reply or name every time |
 | `/rp length <auto, brief, short, medium, long>` | Set reply length; `auto` mirrors the scene |
-| `/rp respond <addressed, always>` | Reply only when mentioned, replied to or named, or to every message |
+| `/rp pin <character>` | Optional: force one character in this channel |
+| `/rp unpin` | Go back to choosing the speaker from the scene |
 | `/rp status` | Show this channel's setup |
 | `/rp characters` | List characters with a sheet |
 | `/collate` | Read new messages now and update the notes |
