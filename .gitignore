@@ -180,6 +180,7 @@ cython_debug/
 # Secrets and per-server config (tokens, user/guild/channel IDs)
 .env.*
 !.env.example
+*.local.toml
 *.token
 secrets/
 

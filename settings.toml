@@ -1,0 +1,34 @@
+# Default tuning for the bot. Safe to commit: nothing here is server-specific.
+# Machine-specific values (paths, the chosen model) go in settings.local.toml,
+# which is gitignored and overrides anything in this file.
+# Secrets and Discord IDs live in .env, never here.
+
+[llm]
+# "local" runs llama.cpp on this machine. "deepseek" is an opt-in fallback.
+backend = "local"
+# Upper bound on how long one reply may take to generate, in seconds.
+max_seconds = 45
+
+[llama]
+server_exe = "runtime/llama-server.exe"
+model = "models/model.gguf"
+ctx_size = 8192
+# Layers to place on the GPU: a number, "all", or "auto". "auto" lets
+# llama.cpp fit as many as free VRAM allows; forcing more than fits spills
+# into shared memory and is slower than running on the CPU.
+gpu_layers = "auto"
+threads = 4
+port = 8177
+# If set, talk to an already-running llama-server instead of starting one.
+external_url = ""
+extra_args = []
+
+[sampling]
+temperature = 0.9
+top_p = 0.95
+min_p = 0.05
+repeat_penalty = 1.08
+
+[paths]
+# Where the bot keeps its world/character docs, checkpoint and output file.
+docs_dir = "data"
