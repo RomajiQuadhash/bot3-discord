@@ -91,6 +91,10 @@ max_tokens = 1000
 # The first time a roleplay channel is read, only this many recent messages
 # are taken. Channels with the server's own descriptions are always read in full.
 first_run_lore_messages = 200
+# When a channel rule separates two versions of a character that had shared a
+# sheet, also ask the model which of the remaining notes belong to which.
+# Notes it moves are listed in tidy-report.md; sheets are backed up first.
+tidy_with_model = true
 # When a notes section grows past this many entries, the model merges duplicates.
 consolidate_above = 60
 

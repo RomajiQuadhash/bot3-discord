@@ -119,6 +119,42 @@ contains roleplay channels is treated as its own world, named after the group:
 Rules about how the worlds relate, such as who can cross between them, belong
 in `premise.md`.
 
+### Rules for particular channels
+
+Some channels follow conventions the bot cannot guess. `channel-rules.toml` in
+the docs folder lets you state them, by channel name:
+
+```toml
+["side-stories"]
+character_prefix = "Alternate-"   # names here mean an alternate version of each character
+note = "Talk here is about the alternate versions of the characters."
+
+["setting-notes"]
+only = "world"              # setting lore: world notes only, no character sheets
+world = "Minus One"         # file it under this world
+```
+
+`skip = true` leaves a channel unread. The file is created with a commented
+template the first time the bot runs.
+
+When a rule is added or edited, the bot applies it after its next read: it
+re-reads only the channels the rule covers, takes back any text it had
+attached to the wrong sheet, and removes notes that restate what now belongs
+elsewhere. Where two versions of a character had shared a sheet it can also
+ask the model to sort the remaining notes (`collate.tidy_with_model`). Sheets
+are copied to `_superseded/` first, and every removal or move is listed in
+`tidy-report.md`.
+
+Three safeguards apply everywhere, with or without rules:
+
+- A longer or prefixed name is a different character. Only a title may differ
+  for two names to share a sheet ("Vex" and "Captain Vex").
+- The person who posted a message is never taken to be its subject. A
+  character is only recorded when the text, or the channel or thread it sits
+  in, names them, or when they posted through a character proxy.
+- `state/provenance.jsonl` records which channel each note came from, so later
+  corrections can be exact.
+
 Each sheet puts canon first, so when a prompt has to be cut to size it is the
 roleplay observations that are dropped. Sheets are plain Markdown: edit them
 by hand at any time, and add your own `## ` sections freely.

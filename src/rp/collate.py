@@ -20,7 +20,9 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from rp.cast import mention_position, same_name
 from rp.docs import DocsStore, slugify
+from rp.rules import Rule
 from services.llm import ChatBackend, GenParams
 
 logger = logging.getLogger(__name__)
@@ -58,7 +60,11 @@ history, possessions, and which outside story a character is a copy of.
 - World facts cover places, rules of the setting, factions, technology and past events, and \
 only when the text states them about the world itself. What a character believes, or the story \
 a character comes from, is a fact about that character, not about the world.
-- Use each character's full name as written.
+- Use each character's full name exactly as written. Different versions of a character are \
+different characters: a prefix, suffix or extra word that marks a version ("Robo-Ada", \
+"Old Ada") is part of the name, so never shorten it or merge it with the plain name.
+- The person who posted a line is not its subject. Report a character only when the text \
+itself names or describes them.
 - State only what the text says. Do not infer, interpret or guess: no "suggesting", "implying", \
 "likely", "presumably". If the text does not say it, leave it out.
 - Lines marked [player] were posted by a person; the poster is not a character. Lines marked \
@@ -88,6 +94,20 @@ CONSOLIDATE_INSTRUCTIONS = (
     "that is unique, and where two notes conflict keep the later one. Each note stays one complete "
     'sentence. Answer with JSON only: {"facts": ["..."]}'
 )
+SORT_INSTRUCTIONS = (
+    "You are tidying reference notes for a roleplay server. Two characters share a name: "
+    "{plain}, and {versioned}, who is a different version of that character with a separate "
+    "life. Some notes were filed under {plain} by mistake when they are really about "
+    "{versioned}. You are given notes known to be about {versioned}, then the numbered notes "
+    "filed under {plain}. List the numbers of the notes filed under {plain} that are really "
+    "about {versioned}. Pick a note only when it clearly belongs with the known notes about "
+    '{versioned}; when unsure, leave it out. Answer with JSON only: {{"move": [numbers]}}'
+)
+SORT_SCHEMA = {
+    "type": "object",
+    "properties": {"move": {"type": "array", "items": {"type": "integer"}}},
+    "required": ["move"],
+}
 CONSOLIDATE_SCHEMA = {
     "type": "object",
     "properties": {"facts": {"type": "array", "items": {"type": "string"}}},
@@ -252,9 +272,19 @@ def chunk_messages(messages: list[SourceMessage], max_chars: int) -> list[list[S
     return chunks
 
 
-def transcript(messages: list[SourceMessage], max_chars: int) -> str:
+def transcript(messages: list[SourceMessage], max_chars: int, rule: Rule = Rule()) -> str:
     first = messages[0]
-    lines = [f"(from: {first.source}" + (f", in the world: {first.world})" if first.world else ")")]
+    world = rule.world or first.world
+    lines = [f"(from: {first.source}" + (f", in the world: {world})" if world else ")")]
+    if rule.character_prefix:
+        lines.append(
+            f'(Every character named here is the "{rule.character_prefix}" version of that character, '
+            "a different character from the plain-named one.)"
+        )
+    if rule.only == "world":
+        lines.append("(This text is lore about the setting. Report world facts only, and no characters.)")
+    if rule.note:
+        lines.append(f"(Note from the server owner: {rule.note})")
     for msg in messages:
         tag = "[character]" if msg.is_proxy else "[player]"
         lines.append(f"{tag} {msg.author}: {msg.text[:max_chars]}")
@@ -267,6 +297,7 @@ class Collator:
         self.llm = llm
         self.cfg = cfg  # the [collate] settings section
         self._checkpoint_path = docs.root / "state" / "checkpoint.json"
+        self.last_world_facts: list[str] = []
 
     # --- checkpoint ---------------------------------------------------------
     def checkpoint(self) -> dict[str, int]:
@@ -297,9 +328,11 @@ class Collator:
             logger.warning("Could not read the model's answer for a batch (%d tokens)", result.completion_tokens)
         return data, result.truncated
 
-    async def extract(self, messages: list[SourceMessage], kind: str) -> tuple[dict, bool]:
+    async def extract(
+        self, messages: list[SourceMessage], kind: str, rule: Rule = Rule()
+    ) -> tuple[dict, bool]:
         data, cut_off = await self._ask(
-            INSTRUCTIONS[kind], transcript(messages, self.cfg.chunk_chars), EXTRACT_SCHEMA
+            INSTRUCTIONS[kind], transcript(messages, self.cfg.chunk_chars, rule), EXTRACT_SCHEMA
         )
         characters = [
             c
@@ -313,15 +346,16 @@ class Collator:
     def _resolve_name(self, name: str) -> str:
         """Map a name onto an existing sheet when it clearly means the same character."""
         name = " ".join(name.split())
-        known = self.docs.character_names()
-        for existing in known:
-            if slugify(existing) == slugify(name):
+        for existing in self.docs.character_names():
+            # Only a title may differ ("Vex" / "Captain Vex"). A longer or
+            # prefixed name is a different version and gets its own sheet.
+            if slugify(existing) == slugify(name) or same_name(existing, name):
                 return existing
-        words = _tokens(name)
-        matches = [k for k in known if words and (words <= _tokens(k) or _tokens(k) <= words)]
-        return matches[0] if len(matches) == 1 else name
+        return name
 
-    async def _add_facts(self, path: Path, title: str, section: str, facts: list[str]) -> int:
+    async def _add_facts(
+        self, path: Path, title: str, section: str, facts: list[str], origin: dict | None = None
+    ) -> int:
         text = path.read_text(encoding="utf-8") if path.exists() else ""
         old_title, sections = parse_sheet(text)
         # Roleplay that merely repeats canon adds nothing: compare against the
@@ -331,6 +365,7 @@ class Collator:
         merged = merged[len(canon):]
         if not added:
             return 0
+        self._record_origin(path, section, merged[-added:], origin)
         if len(merged) > self.cfg.consolidate_above:
             merged = await self._consolidate(merged)
         sections[section] = "\n".join(f"- {fact}" for fact in merged)
@@ -344,6 +379,39 @@ class Collator:
         shorter = [str(f).strip() for f in data.get("facts", []) if str(f).strip()]
         # Keep the original list if the model returned something implausibly small.
         return shorter if len(shorter) >= len(facts) // 4 else facts
+
+    def _record_origin(self, path: Path, section: str, facts: list[str], origin: dict | None) -> None:
+        """Keep a private log of which channel each note came from.
+
+        With it, a later correction can find every note a channel produced.
+        """
+        if not origin:
+            return
+        log = self.docs.root / "state" / "provenance.jsonl"
+        with open(log, "a", encoding="utf-8") as fh:
+            for fact in facts:
+                entry = {"file": path.relative_to(self.docs.root).as_posix(), "section": section, "fact": fact}
+                fh.write(json.dumps({**entry, **origin}, ensure_ascii=False) + "\n")
+
+    def scrub_canon_text(self, messages: list[SourceMessage]) -> int:
+        """Take these messages' word-for-word text back out of every character sheet.
+
+        Used when a channel is read again under a new rule: text that was
+        attached to the wrong character is removed before the batch is refiled.
+        """
+        wanted = [m.text.strip() for m in messages if len(m.text.strip()) >= 20]
+        removed = 0
+        for path in (self.docs.root / "characters").glob("*.md"):
+            title, sections = parse_sheet(path.read_text(encoding="utf-8"))
+            body = sections.get(CANON_TEXT, "")
+            cleaned = body
+            for text in wanted:
+                cleaned = cleaned.replace(text, "")
+            if cleaned != body:
+                removed += 1
+                sections[CANON_TEXT] = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+                path.write_text(render_sheet(title, sections), encoding="utf-8")
+        return removed
 
     def _add_canon_text(self, name: str, messages: list[SourceMessage]) -> None:
         path = self.docs.root / "characters" / f"{slugify(name)}.md"
@@ -381,31 +449,96 @@ class Collator:
             [SourceMessage(only.id, only.source, only.author, p, only.is_proxy, only.world)] for p in parts
         )
 
-    async def ingest(self, messages: list[SourceMessage], kind: str) -> dict[str, int]:
-        """Extract notes from one batch of messages and merge them into the docs."""
-        data, cut_off = await self.extract(messages, kind)
+    @staticmethod
+    def _apply_rule(
+        data: dict, messages: list[SourceMessage], rule: Rule, known: tuple[str, ...] = ()
+    ) -> dict:
+        """Correct the model's answer with what is known for certain about the batch."""
+        characters = [] if rule.only == "world" else data["characters"]
+
+        # A character must be named by the text itself, by the channel or
+        # thread it sits in, or by having posted as that character. This is
+        # what stops a poster being taken for the subject of their own post.
+        evidence = " ".join(
+            [messages[0].source, *(m.text for m in messages), *(m.author for m in messages if m.is_proxy)]
+        )
+        named = []
+        for character in characters:
+            name = " ".join(str(character["name"]).split())
+            if mention_position(name, evidence) < 0:
+                # The model may have shortened a hyphenated name: use it as written.
+                longer = re.search(
+                    rf"(?<![\w-])\w+(?:-\w+)*-{re.escape(name)}(?![\w-])", evidence, re.IGNORECASE
+                )
+                if not longer:
+                    continue
+                name = longer.group(0)
+            named.append({"name": name, "facts": [str(f) for f in character["facts"]]})
+
+        world_facts = list(data["world"])
+        prefix = rule.character_prefix
+        if prefix:
+            # Everyone named in this channel is the versioned character: those the
+            # model reported, and any plain-named character already on file.
+            plain = [*(c["name"] for c in named), *known]
+            bare = sorted(
+                {n for n in plain if not n.lower().startswith(prefix.lower())},
+                key=len,
+                reverse=True,
+            )
+
+            def versioned(text: str) -> str:
+                for name in bare:
+                    text = re.sub(rf"(?<![\w-]){re.escape(name)}(?![\w-])", prefix + name, text)
+                return text
+
+            named = [
+                {"name": versioned(c["name"]), "facts": [versioned(f) for f in c["facts"]]} for c in named
+            ]
+            world_facts = [versioned(f) for f in world_facts]
+        return {"characters": named, "world": world_facts}
+
+    async def ingest(
+        self, messages: list[SourceMessage], kind: str, rule: Rule = Rule(), reread: bool = False
+    ) -> dict[str, int]:
+        """Extract notes from one batch of messages and merge them into the docs.
+
+        `rule` is the channel's rule, if it has one. `reread` marks a batch that
+        was filed before under different rules, so its old canon text is taken
+        back out first.
+        """
+        data, cut_off = await self.extract(messages, kind, rule)
         if cut_off:
             # The answer ran out of room, so part of the input went unreported.
             # Halve the input and do each part on its own.
             halves = self._halve(messages)
             if halves:
                 logger.info("Answer hit the token cap; splitting the batch and redoing both parts")
-                first = await self.ingest(halves[0], kind)
-                second = await self.ingest(halves[1], kind)
+                first = await self.ingest(halves[0], kind, rule, reread)
+                second = await self.ingest(halves[1], kind, rule, reread)
                 return {key: first[key] + second[key] for key in first}
             logger.warning("Answer for a short message hit the token cap; kept the complete notes")
+        data = self._apply_rule(data, messages, rule, tuple(self.docs.character_names()))
+        if reread:
+            self.scrub_canon_text(messages)
         section = CANON_NOTES if kind == "canon" else OBSERVED
         added = {"characters": 0, "world": 0}
-        world = messages[0].world
+        world = rule.world or messages[0].world
+        origin = {
+            "source": messages[0].source,
+            "world": world,
+            "kind": kind,
+            "first": messages[0].id,
+            "last": messages[-1].id,
+        }
+        self.last_world_facts = list(data["world"])
 
         names = [self._resolve_name(c["name"]) for c in data["characters"]]
         if kind == "canon" and len(names) == 1:
             self._add_canon_text(names[0], messages)
         for name, character in zip(names, data["characters"]):
             path = self.docs.root / "characters" / f"{slugify(name)}.md"
-            added["characters"] += await self._add_facts(
-                path, name, section, [str(f) for f in character["facts"]]
-            )
+            added["characters"] += await self._add_facts(path, name, section, character["facts"], origin)
             self._note_world(path, world)
         if data["world"]:
             # Facts from a world's own channels go in that world's file; the
@@ -414,7 +547,7 @@ class Collator:
                 world_path, title = self.docs.root / "worlds" / f"{slugify(world)}.md", world
             else:
                 world_path, title = self.docs.root / "world.md", "World"
-            added["world"] += await self._add_facts(world_path, title, section, data["world"])
+            added["world"] += await self._add_facts(world_path, title, section, data["world"], origin)
         return added
 
     @staticmethod
@@ -428,3 +561,111 @@ class Collator:
             return
         sections[WORLDS] = "\n".join(f"- {w}" for w in [*known, world])
         path.write_text(render_sheet(title, sections), encoding="utf-8")
+
+    # --- corrections after a channel's rule changes -------------------------
+    # Notes already on file carry no record of where they came from, so these
+    # work from content: a note that restates something now known to belong
+    # elsewhere is taken out of the sheet it was wrongly filed in.
+
+    def _report(self, line: str) -> None:
+        with open(self.docs.root / "tidy-report.md", "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+
+    @staticmethod
+    def _restates(fact: str, others: list[set[str]], ignore: str = "", share: float = 0.75) -> bool:
+        words = _content_words(fact.replace(ignore, "") if ignore else fact)
+        return len(words) >= 2 and any(
+            len(words & other) / min(len(words), len(other)) >= share for other in others if other
+        )
+
+    def drop_notes_matching(self, facts: list[str], why: str) -> int:
+        """Remove from every character sheet the notes that restate one of these facts."""
+        others = [_content_words(f) for f in facts]
+        dropped = 0
+        for path in sorted((self.docs.root / "characters").glob("*.md")):
+            title, sections = parse_sheet(path.read_text(encoding="utf-8"))
+            changed = False
+            for section in (CANON_NOTES, OBSERVED):
+                notes = _bullets(sections.get(section, ""))
+                # Looser than usual: lore reworded as a fact about a person still shares most of its words.
+                keep = [n for n in notes if not self._restates(n, others, share=0.6)]
+                for note in notes:
+                    if note not in keep:
+                        self._report(f"- Removed from **{title}** ({why}): {note}")
+                if len(keep) != len(notes):
+                    dropped += len(notes) - len(keep)
+                    sections[section] = "\n".join(f"- {n}" for n in keep)
+                    changed = True
+            if changed:
+                path.write_text(render_sheet(title, sections), encoding="utf-8")
+        return dropped
+
+    def version_pairs(self, prefix: str) -> list[tuple[str, str]]:
+        """(plain name, prefixed name) for every character that has a sheet under both."""
+        names = self.docs.character_names()
+        pairs = []
+        for versioned in names:
+            if not versioned.lower().startswith(prefix.lower()):
+                continue
+            plain = next((n for n in names if same_name(n, versioned[len(prefix):])), None)
+            if plain:
+                pairs.append((plain, versioned))
+        return pairs
+
+    def unpool_version(self, plain: str, versioned: str, prefix: str) -> int:
+        """Take out of the plain character's sheet the notes that restate the versioned one's."""
+        plain_path = self.docs.root / "characters" / f"{slugify(plain)}.md"
+        _, theirs = parse_sheet(self.docs.character_sheet(versioned))
+        others = [
+            _content_words(note.replace(prefix, ""))
+            for section in (CANON_NOTES, OBSERVED)
+            for note in _bullets(theirs.get(section, ""))
+        ]
+        title, sections = parse_sheet(plain_path.read_text(encoding="utf-8"))
+        removed = 0
+        for section in (CANON_NOTES, OBSERVED):
+            notes = _bullets(sections.get(section, ""))
+            keep = [n for n in notes if not self._restates(n, others, prefix)]
+            for note in notes:
+                if note not in keep:
+                    self._report(f"- Removed from **{plain}** (restates a note on {versioned}): {note}")
+            removed += len(notes) - len(keep)
+            sections[section] = "\n".join(f"- {n}" for n in keep)
+        if removed:
+            plain_path.write_text(render_sheet(title, sections), encoding="utf-8")
+        return removed
+
+    async def sort_version_with_model(self, plain: str, versioned: str, prefix: str, note: str = "") -> int:
+        """Ask the model which remaining notes under the plain name belong to the versioned one."""
+        plain_path = self.docs.root / "characters" / f"{slugify(plain)}.md"
+        versioned_path = self.docs.root / "characters" / f"{slugify(versioned)}.md"
+        title, sections = parse_sheet(plain_path.read_text(encoding="utf-8"))
+        _, theirs = parse_sheet(versioned_path.read_text(encoding="utf-8"))
+        known = [n for s in (CANON_NOTES, OBSERVED) for n in _bullets(theirs.get(s, ""))]
+        filed = [(s, n) for s in (CANON_NOTES, OBSERVED) for n in _bullets(sections.get(s, ""))]
+        if not known or not filed:
+            return 0
+        content = (
+            f"Known to be about {versioned}:\n" + "\n".join(f"- {n}" for n in known[:40])
+            + f"\n\nFiled under {plain}:\n" + "\n".join(f"{i}. {n}" for i, (_, n) in enumerate(filed, 1))
+        )
+        instructions = SORT_INSTRUCTIONS.format(plain=plain, versioned=versioned) + (
+            f" The server owner adds: {note}" if note else ""
+        )
+        data, _ = await self._ask(instructions, content, SORT_SCHEMA)
+        picks = sorted({n for n in data.get("move", []) if isinstance(n, int) and 1 <= n <= len(filed)})
+        # A model that wants to move most of the sheet has misunderstood the job.
+        if not picks or len(picks) > len(filed) * 0.6:
+            if picks:
+                logger.warning("Model wanted to move most notes of one sheet; left it alone")
+            return 0
+        moving = [filed[n - 1] for n in picks]
+        for section in (CANON_NOTES, OBSERVED):
+            keep = [n for s, n in filed if s == section and (s, n) not in moving]
+            sections[section] = "\n".join(f"- {n}" for n in keep)
+        plain_path.write_text(render_sheet(title, sections), encoding="utf-8")
+        for section, text in moving:
+            renamed = re.sub(rf"(?<![\w-]){re.escape(plain)}(?![\w-])", versioned, text)
+            await self._add_facts(versioned_path, versioned, section, [renamed])
+            self._report(f"- Moved from **{plain}** to **{versioned}** (model's judgement): {text}")
+        return len(moving)

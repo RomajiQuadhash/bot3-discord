@@ -7,7 +7,10 @@ interrupted run resumes where it stopped.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import shutil
+import time
 
 import discord
 from decouple import config
@@ -17,6 +20,7 @@ from discord.ext import commands, tasks
 from rp.collate import Collator, SourceMessage, chunk_messages
 from rp.docs import DocsStore
 from rp.progress import Progress, summary_line
+from rp.rules import ChannelRules, Rule
 from settings import resolve_path
 
 
@@ -27,6 +31,8 @@ class Collation(commands.Cog):
         self.cfg = bot.settings.collate
         self.docs = DocsStore(resolve_path(bot.settings.paths.docs_dir))
         self.collator = Collator(self.docs, bot.llm, self.cfg)
+        self.rules = ChannelRules(self.docs.root)
+        self.rules.ensure_file()
         self.logger = logging.getLogger(__name__)
         self._running = asyncio.Lock()
         self._unreadable = 0
@@ -66,6 +72,9 @@ class Collation(commands.Cog):
             await self.run()
             if not self._wake_run_done and self.last_totals.get("messages"):
                 await self._announce_caught_up()
+            # After the read itself: put right anything a new or edited
+            # channel rule says was filed wrongly.
+            await self.apply_rule_changes()
         except Exception:
             self.logger.exception("Collation run failed")
         finally:
@@ -145,9 +154,18 @@ class Collation(commands.Cog):
                     self.logger.warning(f"Cannot list archived threads: {exc}")
         return [s for s in sources if not self.bot.is_excluded(s)]
 
-    async def _new_messages(self, source, kind: str) -> tuple[list[SourceMessage], int | None]:
-        """Usable messages since the checkpoint, and the newest message ID seen at all."""
-        last_seen = self.collator.checkpoint().get(str(source.id))
+    def _rule_for(self, rules: dict[str, Rule], source) -> Rule:
+        parent = getattr(source, "parent", None)
+        return ChannelRules.lookup(rules, source.name, parent.name if parent else "")
+
+    async def _new_messages(
+        self, source, kind: str, from_start: bool = False
+    ) -> tuple[list[SourceMessage], int | None]:
+        """Usable messages since the checkpoint, and the newest message ID seen at all.
+
+        `from_start` ignores the checkpoint, to read a source over again.
+        """
+        last_seen = None if from_start else self.collator.checkpoint().get(str(source.id))
         after = discord.Object(id=last_seen) if last_seen else None
         # On the very first read of a roleplay channel, take only the recent tail.
         limit = self.cfg.first_run_lore_messages if (kind == "lore" and not after) else None
@@ -170,16 +188,17 @@ class Collation(commands.Cog):
         messages.sort(key=lambda m: m.id)
         return messages, newest
 
-    async def _ingest_politely(self, chunk: list[SourceMessage], kind: str) -> dict[str, int]:
-        """Process one batch, giving way whenever a roleplay reply wants the model.
+    async def _politely(self, make_work):
+        """Run one piece of model work, giving way whenever a roleplay reply wants the model.
 
-        A batch can take minutes on slow hardware. If a reply comes due meanwhile,
-        the batch is abandoned (its checkpoint is not yet saved) and redone after.
+        `make_work` returns a fresh coroutine each time it is called. A batch can
+        take minutes on slow hardware. If a reply comes due meanwhile, the work
+        is abandoned (nothing has been saved for it yet) and started again after.
         """
         while True:
             await self.bot.replies_idle.wait()
             async with self.bot.llm_lock:
-                work = asyncio.create_task(self.collator.ingest(chunk, kind))
+                work = asyncio.create_task(make_work())
                 interrupt = asyncio.create_task(self.bot.reply_wanted.wait())
                 await asyncio.wait({work, interrupt}, return_when=asyncio.FIRST_COMPLETED)
                 interrupt.cancel()
@@ -208,9 +227,13 @@ class Collation(commands.Cog):
             # First pass: fetch what is waiting everywhere, so the total is
             # known before the slow part starts. This uses no model time.
             waiting = []
+            rules = self.rules.load()
             for kind, channel_ids in self._sources().items():
                 for channel_id in channel_ids:
                     for source in await self._expand(channel_id):
+                        rule = self._rule_for(rules, source)
+                        if rule.skip:
+                            continue
                         try:
                             messages, newest = await self._new_messages(source, kind)
                         except discord.HTTPException as exc:
@@ -222,8 +245,8 @@ class Collation(commands.Cog):
                             if newest:
                                 self.collator.save_checkpoint(source.id, newest)
                             continue
-                        waiting.append((kind, source, messages, newest))
-            pending = sum(len(messages) for _, _, messages, _ in waiting)
+                        waiting.append((kind, source, messages, newest, rule))
+            pending = sum(len(entry[2]) for entry in waiting)
             self.logger.info(f"Survey: {pending} new messages in {len(waiting)} channels or threads")
             show = show or pending > 0
             if show:
@@ -231,10 +254,12 @@ class Collation(commands.Cog):
 
             # Second pass: the model turns each batch into notes.
             self._progress = progress
-            for kind, source, messages, newest in waiting:
+            for kind, source, messages, newest, rule in waiting:
                 totals["sources"] += 1
                 for chunk in chunk_messages(messages, self.cfg.chunk_chars):
-                    added = await self._ingest_politely(chunk, kind)
+                    added = await self._politely(
+                        lambda chunk=chunk, kind=kind, rule=rule: self.collator.ingest(chunk, kind, rule)
+                    )
                     self.collator.save_checkpoint(source.id, chunk[-1].id)
                     totals["messages"] += len(chunk)
                     totals["characters"] += added["characters"]
@@ -270,6 +295,84 @@ class Collation(commands.Cog):
                 self.bot.dispatch("docs_updated", totals)
             return self.last_summary
 
+    # --- after a rule is added or edited -------------------------------------
+    async def apply_rule_changes(self) -> str:
+        """Re-read the channels whose rule is new or changed, and undo what was misfiled.
+
+        Runs after a read, never instead of one. Only the channels with a
+        changed rule are read again; everything else is left as it is.
+        """
+        rules = self.rules.load()
+        applied_path = self.docs.root / "state" / "rules-applied.json"
+        applied = json.loads(applied_path.read_text(encoding="utf-8")) if applied_path.exists() else {}
+        changed = {n: r for n, r in rules.items() if applied.get(n) != r.fingerprint()}
+        if not changed:
+            return "No channel rules have changed."
+        async with self._running:
+            self.logger.info(f"Applying {len(changed)} new or changed channel rule(s)")
+            self._backup_sheets()
+            self.collator._report(f"\n## Rules applied {time.strftime('%Y-%m-%d %H:%M')}\n")
+            reread = removed = moved = 0
+            for kind, channel_ids in self._sources().items():
+                for channel_id in channel_ids:
+                    for source in await self._expand(channel_id):
+                        parent = getattr(source, "parent", None)
+                        names = {source.name.lower(), parent.name.lower() if parent else ""}
+                        if not names & set(changed):
+                            continue
+                        rule = self._rule_for(changed, source)
+                        if rule.skip:
+                            continue
+                        try:
+                            messages, _ = await self._new_messages(source, kind, from_start=True)
+                        except discord.HTTPException as exc:
+                            self.logger.warning(f"Cannot re-read a source: {exc}")
+                            continue
+                        lore_facts: list[str] = []
+                        for chunk in chunk_messages(messages, self.cfg.chunk_chars):
+                            await self._politely(
+                                lambda chunk=chunk, kind=kind, rule=rule: self.collator.ingest(
+                                    chunk, kind, rule, reread=True
+                                )
+                            )
+                            lore_facts += self.collator.last_world_facts
+                            reread += len(chunk)
+                        if rule.only == "world" and lore_facts:
+                            # Setting lore that had been filed as notes about a character.
+                            removed += self.collator.drop_notes_matching(lore_facts, "setting lore, not about them")
+
+            # Versions that shared a sheet: separate what can be told apart.
+            for rule in changed.values():
+                prefix = rule.character_prefix
+                if not prefix:
+                    continue
+                for plain, versioned in self.collator.version_pairs(prefix):
+                    removed += self.collator.unpool_version(plain, versioned, prefix)
+                    if self.cfg.tidy_with_model:
+                        moved += await self._politely(
+                            lambda p=plain, v=versioned, x=prefix, n=rule.note: (
+                                self.collator.sort_version_with_model(p, v, x, n)
+                            )
+                        )
+
+            applied = {n: r.fingerprint() for n, r in rules.items()}
+            applied_path.write_text(json.dumps(applied, indent=2), encoding="utf-8")
+            summary = (
+                f"Applied {len(changed)} channel rule(s): re-read {reread} messages, removed "
+                f"{removed} misfiled notes and moved {moved}. Details are in tidy-report.md."
+            )
+            self.logger.info(summary)
+            return summary
+
+    def _backup_sheets(self) -> None:
+        """Copy the sheets aside before a correction pass changes them."""
+        stamp = time.strftime("%Y-%m-%d-%H%M")
+        target = self.docs.root / "_superseded" / f"{stamp}-before-rules"
+        for folder in ("characters", "worlds"):
+            source = self.docs.root / folder
+            if source.exists() and not (target / folder).exists():
+                shutil.copytree(source, target / folder)
+
     @app_commands.command(name="collate", description="Read new messages now and update the notes.")
     async def collate(self, i: Interaction) -> None:
         if not (i.user.guild_permissions.manage_messages or i.user.id == self.bot.dev_id):
@@ -277,7 +380,8 @@ class Collation(commands.Cog):
             return
         await i.response.defer(ephemeral=True, thinking=True)
         summary = await self.run()
-        await i.followup.send(f"-# {summary}", ephemeral=True)
+        rules = await self.apply_rule_changes()
+        await i.followup.send(f"-# {summary} {rules}", ephemeral=True)
 
 
 async def setup(bot: commands.Bot) -> None:
