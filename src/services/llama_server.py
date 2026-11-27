@@ -52,12 +52,72 @@ class LlamaServerError(RuntimeError):
     pass
 
 
+def _kill_with_parent(proc: subprocess.Popen):
+    """Windows: tie the child to a job object that kills it when this process dies.
+
+    Without this, a bot that is killed or crashes leaves llama-server running
+    with the whole model in memory, and a restart then loads a second copy.
+    Returns the job handle, which must stay referenced; None if unavailable.
+    """
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class BasicLimits(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    class ExtendedLimits(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", BasicLimits),
+            ("IoInfo", ctypes.c_uint64 * 6),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    kill_on_job_close = 0x2000
+    extended_limit_information = 9
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        kernel32.SetInformationJobObject.argtypes = [
+            wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+        ]
+        kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        job = kernel32.CreateJobObjectW(None, None)
+        limits = ExtendedLimits()
+        limits.BasicLimitInformation.LimitFlags = kill_on_job_close
+        ok = kernel32.SetInformationJobObject(
+            job, extended_limit_information, ctypes.byref(limits), ctypes.sizeof(limits)
+        ) and kernel32.AssignProcessToJobObject(job, int(proc._handle))
+        if not ok:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return job
+    except OSError as exc:
+        logger.warning("Could not tie llama-server to this process: %s", exc)
+        return None
+
+
 class LlamaServer:
     """Owns one llama-server child process. Use as an async context manager."""
 
     def __init__(self, config: LlamaServerConfig) -> None:
         self.config = config
         self._proc: subprocess.Popen | None = None
+        self._job = None
         self._log = None
         self.load_seconds: float | None = None
 
@@ -84,6 +144,7 @@ class LlamaServer:
             stderr=subprocess.STDOUT,
             creationflags=flags,
         )
+        self._job = _kill_with_parent(self._proc)
 
         async with aiohttp.ClientSession() as session:
             while True:
