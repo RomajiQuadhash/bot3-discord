@@ -424,6 +424,21 @@ class Collator:
         return removed
 
     def _add_canon_text(self, name: str, messages: list[SourceMessage]) -> None:
+        # Keep the description, not whatever else shared its batch: start at the
+        # first message that names the character, unless the channel or thread
+        # itself is named for them.
+        if mention_position(name, messages[0].source) < 0:
+            first = next(
+                (
+                    i
+                    for i, m in enumerate(messages)
+                    if mention_position(name, m.text) >= 0 or (m.is_proxy and same_character(m.author, name))
+                ),
+                None,
+            )
+            if first is None:
+                return
+            messages = messages[first:]
         path = self.docs.root / "characters" / f"{slugify(name)}.md"
         text = path.read_text(encoding="utf-8") if path.exists() else ""
         title, sections = parse_sheet(text)

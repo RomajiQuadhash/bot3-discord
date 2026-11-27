@@ -17,7 +17,16 @@ from decouple import config
 from discord import Interaction, app_commands
 from discord.ext import commands, tasks
 
-from rp.collate import Collator, SourceMessage, chunk_messages
+from rp.collate import (
+    CANON_NOTES,
+    CANON_TEXT,
+    OBSERVED,
+    Collator,
+    SourceMessage,
+    chunk_messages,
+    parse_sheet,
+    render_sheet,
+)
 from rp.docs import DocsStore
 from rp.progress import Progress, summary_line
 from rp.rules import ChannelRules, Rule
@@ -72,8 +81,9 @@ class Collation(commands.Cog):
             await self.run()
             if not self._wake_run_done and self.last_totals.get("messages"):
                 await self._announce_caught_up()
-            # After the read itself: put right anything a new or edited
-            # channel rule says was filed wrongly.
+            # After the read itself: any queued one-off job, then put right
+            # anything a new or edited channel rule says was filed wrongly.
+            await self._after_scan_tasks()
             await self.apply_rule_changes()
         except Exception:
             self.logger.exception("Collation run failed")
@@ -363,6 +373,85 @@ class Collation(commands.Cog):
             )
             self.logger.info(summary)
             return summary
+
+    # --- rebuilding the canon layer -------------------------------------------
+    async def rebuild_canon(self) -> str:
+        """Throw away everything taken from the description channels and read them again.
+
+        Canon text and canon notes come only from those channels, so they can
+        be rebuilt exactly. Notes observed in roleplay are kept. A sheet left
+        with nothing in it afterwards was never a real character (for example
+        one made for the person who posted) and is set aside.
+        """
+        async with self._running:
+            self._backup_sheets()
+            self.collator._report(f"\n## Canon rebuilt {time.strftime('%Y-%m-%d %H:%M')}\n")
+            files = [
+                *(self.docs.root / "characters").glob("*.md"),
+                *(self.docs.root / "worlds").glob("*.md"),
+                self.docs.root / "world.md",
+            ]
+            for path in files:
+                if not path.exists():
+                    continue
+                title, sections = parse_sheet(path.read_text(encoding="utf-8"))
+                sections.pop(CANON_TEXT, None)
+                sections.pop(CANON_NOTES, None)
+                path.write_text(render_sheet(title, sections), encoding="utf-8")
+
+            rules = self.rules.load()
+            read = notes = 0
+            for channel_id in self._sources()["canon"]:
+                for source in await self._expand(channel_id):
+                    rule = self._rule_for(rules, source)
+                    if rule.skip:
+                        continue
+                    try:
+                        messages, _ = await self._new_messages(source, "canon", from_start=True)
+                    except discord.HTTPException as exc:
+                        self.logger.warning(f"Cannot re-read a source: {exc}")
+                        continue
+                    for chunk in chunk_messages(messages, self.cfg.chunk_chars):
+                        added = await self._politely(
+                            lambda chunk=chunk, rule=rule: self.collator.ingest(chunk, "canon", rule)
+                        )
+                        read += len(chunk)
+                        notes += added["characters"] + added["world"]
+                        self.logger.info(f"Canon rebuild: {read} messages re-read, {notes} notes so far")
+
+            # Whatever is still empty had nothing but misfiled material.
+            aside = self.docs.root / "_superseded" / f"{time.strftime('%Y-%m-%d-%H%M')}-emptied"
+            emptied = 0
+            for path in (self.docs.root / "characters").glob("*.md"):
+                title, sections = parse_sheet(path.read_text(encoding="utf-8"))
+                if not any(sections.get(s) for s in (CANON_TEXT, CANON_NOTES, OBSERVED)):
+                    aside.mkdir(parents=True, exist_ok=True)
+                    path.rename(aside / path.name)
+                    self.collator._report(f"- Set aside the empty sheet **{title}**")
+                    emptied += 1
+            summary = (
+                f"Rebuilt the canon layer: re-read {read} messages from the description channels, "
+                f"took {notes} notes, and set aside {emptied} sheets that were left empty."
+            )
+            self.logger.info(summary)
+            return summary
+
+    async def _after_scan_tasks(self) -> None:
+        """One-off jobs queued in state/after-scan.json, run once a read has finished."""
+        queue_path = self.docs.root / "state" / "after-scan.json"
+        if not queue_path.exists():
+            return
+        queue = json.loads(queue_path.read_text(encoding="utf-8"))
+        if queue.get("rebuild_canon"):
+            summary = await self.rebuild_canon()
+            await self._notice(f"Finished re-reading the descriptions with the corrected rules. {summary}")
+        queue_path.unlink()
+
+    async def _notice(self, text: str) -> None:
+        """A small-print line in the first roleplay channel, when there is one."""
+        channel = self.bot.get_channel(min(self.bot.rp_channel_ids)) if self.bot.rp_channel_ids else None
+        if channel is not None:
+            await channel.send(f"-# {text}"[:1900], allowed_mentions=discord.AllowedMentions.none())
 
     def _backup_sheets(self) -> None:
         """Copy the sheets aside before a correction pass changes them."""
