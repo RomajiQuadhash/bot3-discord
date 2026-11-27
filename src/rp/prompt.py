@@ -45,11 +45,20 @@ def _estimate_tokens(text: str) -> int:
     return len(text) // 3 + 1
 
 
+def _embed(doc: str) -> str:
+    """Fit a notes file under a prompt heading: drop its title, demote its sections."""
+    body = re.sub(r"\A\s*# .*\n", "", doc)
+    return re.sub(r"^## ", "#### ", body, flags=re.MULTILINE).strip()
+
+
 def build_system_prompt(
     cast: dict[str, str],
     players: list[str],
     premise: str = "",
     world_notes: str = "",
+    scene_world: str = "",
+    scene_world_notes: str = "",
+    worlds: list[str] | None = None,
 ) -> str:
     """Everything that stays the same from turn to turn, so the server can cache it.
 
@@ -61,15 +70,29 @@ def build_system_prompt(
         "characters of this world that no player controls.",
         "## The setting\n" + (premise.strip() or DEFAULT_PREMISE),
     ]
+    if worlds:
+        # How worlds relate (who can travel, what summoning means) is for the
+        # premise to say; this only lays out the facts of the server.
+        lines = [
+            "Each channel group on the server is a separate world. The worlds are: "
+            + ", ".join(worlds)
+            + ".",
+            "A character's sheet lists the worlds they are known in. A character knows "
+            "their own world; another world's places, people and customs are unfamiliar "
+            "to them unless their notes say otherwise.",
+        ]
+        if scene_world:
+            lines.append(f"This scene takes place in: {scene_world}.")
+        parts.append("## Worlds\n" + "\n".join(lines))
     if world_notes.strip():
-        parts.append("## World notes\n" + world_notes.strip())
+        parts.append("## Notes on the setting as a whole\n" + _embed(world_notes))
+    if scene_world and scene_world_notes.strip():
+        parts.append(f"## Notes on this world: {scene_world}\n{_embed(scene_world_notes)}")
 
     if cast:
         parts.append("## Characters you can voice")
         for name, sheet in cast.items():
-            # A sheet's own '# Name' title would repeat the heading.
-            body = re.sub(r"\A\s*# .*\n", "", sheet).strip()
-            parts.append(f"### {name}\n{body or NO_SHEET.format(name=name)}")
+            parts.append(f"### {name}\n{_embed(sheet) or NO_SHEET.format(name=name)}")
     else:
         parts.append(
             "## Characters you can voice\nNo recorded character is in this scene yet. "
@@ -81,7 +104,8 @@ def build_system_prompt(
         parts.append(
             "## Players' characters\n"
             + ", ".join(players)
-            + " are played by people. Never write their speech, actions, thoughts or decisions."
+            + (" is played by a person." if len(players) == 1 else " are played by people.")
+            + " Never write their speech, actions, thoughts or decisions."
         )
     parts.append("## How to play\n" + RULES)
     return "\n\n".join(parts)

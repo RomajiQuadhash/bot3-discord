@@ -25,10 +25,11 @@ from services.llm import ChatBackend, GenParams
 
 logger = logging.getLogger(__name__)
 
+WORLDS = "Worlds"
 CANON_TEXT = "Canon description"
 CANON_NOTES = "Canon notes"
 OBSERVED = "Observed in roleplay"
-SECTION_ORDER = [CANON_TEXT, CANON_NOTES, OBSERVED]
+SECTION_ORDER = [WORLDS, CANON_TEXT, CANON_NOTES, OBSERVED]
 
 EXTRACT_SCHEMA = {
     "type": "object",
@@ -62,6 +63,8 @@ a character comes from, is a fact about that character, not about the world.
 "likely", "presumably". If the text does not say it, leave it out.
 - Lines marked [player] were posted by a person; the poster is not a character. Lines marked \
 [character] were posted in the voice of the named character.
+- If the first line names a world, the text belongs to that world: world facts you report \
+are facts about that world.
 - Answer with JSON only: {"characters": [{"name": "...", "facts": ["..."]}], "world": ["..."]}"""
 
 INSTRUCTIONS = {
@@ -99,6 +102,7 @@ class SourceMessage:
     author: str
     text: str
     is_proxy: bool = False  # posted through a character-proxy webhook
+    world: str = ""  # the world (channel group) this was posted in, if any
 
 
 # --- sheet files ------------------------------------------------------------
@@ -249,7 +253,8 @@ def chunk_messages(messages: list[SourceMessage], max_chars: int) -> list[list[S
 
 
 def transcript(messages: list[SourceMessage], max_chars: int) -> str:
-    lines = [f"(from: {messages[0].source})"]
+    first = messages[0]
+    lines = [f"(from: {first.source}" + (f", in the world: {first.world})" if first.world else ")")]
     for msg in messages:
         tag = "[character]" if msg.is_proxy else "[player]"
         lines.append(f"{tag} {msg.author}: {msg.text[:max_chars]}")
@@ -319,7 +324,11 @@ class Collator:
     async def _add_facts(self, path: Path, title: str, section: str, facts: list[str]) -> int:
         text = path.read_text(encoding="utf-8") if path.exists() else ""
         old_title, sections = parse_sheet(text)
-        merged, added = merge_facts(_bullets(sections.get(section, "")), facts)
+        # Roleplay that merely repeats canon adds nothing: compare against the
+        # canon notes too, then keep only this section's own entries.
+        canon = _bullets(sections.get(CANON_NOTES, "")) if section == OBSERVED else []
+        merged, added = merge_facts(canon + _bullets(sections.get(section, "")), facts)
+        merged = merged[len(canon):]
         if not added:
             return 0
         if len(merged) > self.cfg.consolidate_above:
@@ -368,7 +377,9 @@ class Collator:
         else:
             cut = middle
         parts = (text[:cut].strip(), text[cut:].strip())
-        return tuple([SourceMessage(only.id, only.source, only.author, p, only.is_proxy)] for p in parts)
+        return tuple(
+            [SourceMessage(only.id, only.source, only.author, p, only.is_proxy, only.world)] for p in parts
+        )
 
     async def ingest(self, messages: list[SourceMessage], kind: str) -> dict[str, int]:
         """Extract notes from one batch of messages and merge them into the docs."""
@@ -385,6 +396,7 @@ class Collator:
             logger.warning("Answer for a short message hit the token cap; kept the complete notes")
         section = CANON_NOTES if kind == "canon" else OBSERVED
         added = {"characters": 0, "world": 0}
+        world = messages[0].world
 
         names = [self._resolve_name(c["name"]) for c in data["characters"]]
         if kind == "canon" and len(names) == 1:
@@ -394,8 +406,25 @@ class Collator:
             added["characters"] += await self._add_facts(
                 path, name, section, [str(f) for f in character["facts"]]
             )
+            self._note_world(path, world)
         if data["world"]:
-            added["world"] += await self._add_facts(
-                self.docs.root / "world.md", "World", section, data["world"]
-            )
+            # Facts from a world's own channels go in that world's file; the
+            # rest are general notes about the setting as a whole.
+            if world:
+                world_path, title = self.docs.root / "worlds" / f"{slugify(world)}.md", world
+            else:
+                world_path, title = self.docs.root / "world.md", "World"
+            added["world"] += await self._add_facts(world_path, title, section, data["world"])
         return added
+
+    @staticmethod
+    def _note_world(path: Path, world: str) -> None:
+        """Record on a character's sheet that they are described or seen in this world."""
+        if not world or not path.exists():
+            return
+        title, sections = parse_sheet(path.read_text(encoding="utf-8"))
+        known = _bullets(sections.get(WORLDS, ""))
+        if world in known:
+            return
+        sections[WORLDS] = "\n".join(f"- {w}" for w in [*known, world])
+        path.write_text(render_sheet(title, sections), encoding="utf-8")

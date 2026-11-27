@@ -87,7 +87,8 @@ class Collation(commands.Cog):
         await channel.send(
             f"-# Finished reading the server: {totals['messages']} new messages from "
             f"{totals['sources']} channels and threads. I now have notes on "
-            f"{len(self.docs.character_names())} characters.",
+            f"{len(self.docs.character_names())} characters"
+            + (f" across {len(worlds)} worlds." if (worlds := self.docs.world_names()) else "."),
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
@@ -150,6 +151,7 @@ class Collation(commands.Cog):
         limit = self.cfg.first_run_lore_messages if (kind == "lore" and not after) else None
         messages: list[SourceMessage] = []
         newest: int | None = None
+        world = self.bot.world_of(source)
         async for msg in source.history(limit=limit, after=after, oldest_first=after is not None):
             newest = max(newest or 0, msg.id)
             # The bot's own replies are never treated as a source of facts.
@@ -159,7 +161,9 @@ class Collation(commands.Cog):
             if msg.author.bot and not is_proxy:
                 continue
             messages.append(
-                SourceMessage(msg.id, source.name, msg.author.display_name, msg.clean_content, is_proxy)
+                SourceMessage(
+                    msg.id, source.name, msg.author.display_name, msg.clean_content, is_proxy, world
+                )
             )
         messages.sort(key=lambda m: m.id)
         return messages, newest

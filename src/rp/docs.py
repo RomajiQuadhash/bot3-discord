@@ -2,7 +2,8 @@
 
 Layout under the docs folder (none of it is ever committed):
     premise.md            the setting in a few paragraphs
-    world.md              collected world notes
+    world.md              notes about the setting as a whole
+    worlds/<slug>.md      notes about one world (one channel group on the server)
     characters/<slug>.md  one sheet per character
     state/channels.json   per-channel reply mode, length and optional pinned character
     state/voices.json     which character each recent bot message was spoken as
@@ -33,7 +34,7 @@ class ChannelSettings:
 class DocsStore:
     def __init__(self, root: Path) -> None:
         self.root = root
-        for sub in ("characters", "state", "output"):
+        for sub in ("characters", "worlds", "state", "output"):
             (root / sub).mkdir(parents=True, exist_ok=True)
         self._state_path = root / "state" / "channels.json"
 
@@ -50,13 +51,23 @@ class DocsStore:
     def world(self, limit: int | None = None) -> str:
         return self._read(self.root / "world.md", limit)
 
-    def character_names(self) -> list[str]:
+    def _titles(self, folder: str) -> list[str]:
         names = []
-        for path in sorted((self.root / "characters").glob("*.md")):
+        for path in sorted((self.root / folder).glob("*.md")):
             first = path.read_text(encoding="utf-8", errors="replace").lstrip().splitlines()[:1]
             heading = first[0].lstrip("# ").strip() if first and first[0].startswith("#") else ""
             names.append(heading or path.stem.replace("-", " ").title())
         return names
+
+    def character_names(self) -> list[str]:
+        return self._titles("characters")
+
+    def world_names(self) -> list[str]:
+        return self._titles("worlds")
+
+    def world_notes(self, name: str, limit: int | None = None) -> str:
+        """Notes about one world, or '' when there are none."""
+        return self._read(self.root / "worlds" / f"{slugify(name)}.md", limit) if name else ""
 
     def character_sheet(self, name: str, limit: int | None = None) -> str:
         """The sheet for a character, or '' when nothing is recorded yet."""

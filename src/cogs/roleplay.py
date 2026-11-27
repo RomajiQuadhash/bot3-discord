@@ -183,8 +183,15 @@ class Roleplay(commands.GroupCog, name="rp"):
                 name: self.docs.character_sheet(name, rp.sheet_chars if i == 0 else rp.other_sheet_chars)
                 for i, name in enumerate(casting.cast)
             }
+            scene_world = self.bot.world_of(channel)
             system = build_system_prompt(
-                cast, casting.players, self.docs.premise(), self.docs.world(rp.world_chars)
+                cast,
+                casting.players,
+                self.docs.premise(),
+                self.docs.world(rp.world_chars),
+                scene_world,
+                self.docs.world_notes(scene_world, rp.world_chars),
+                self.docs.world_names(),
             )
             partner_texts = [m.text for m in history if not m.is_bot]
             # Plan once to see the prompt, ask how much can be written in the

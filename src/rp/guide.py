@@ -6,7 +6,7 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from rp.collate import CANON_NOTES, OBSERVED, parse_sheet
+from rp.collate import CANON_NOTES, OBSERVED, WORLDS, parse_sheet
 from rp.docs import DocsStore
 
 
@@ -55,9 +55,19 @@ def build_guide(docs: DocsStore, cfg) -> str:
     parts = ["# World and character guide", "*What I currently have on file. Canon comes from the server's own descriptions.*"]
 
     _, world = parse_sheet(docs.world())
-    for section, heading in ((CANON_NOTES, "## The world"), (OBSERVED, "## Seen in roleplay")):
+    for section, heading in ((CANON_NOTES, "## The setting"), (OBSERVED, "## Seen in roleplay")):
         if world.get(section):
             parts.append(heading + "\n" + "\n".join(_bullets(world[section], cfg.world_notes_limit)))
+
+    for world_name in docs.world_names():
+        _, sections = parse_sheet(docs.world_notes(world_name))
+        notes = _bullets(sections.get(CANON_NOTES, ""), cfg.world_notes_limit)
+        seen = _bullets(sections.get(OBSERVED, ""), cfg.character_observed_limit)
+        if notes or seen:
+            block = [f"## World: {world_name}", *notes]
+            if seen:
+                block += ["*Seen in roleplay:*", *seen]
+            parts.append("\n".join(block))
 
     names = docs.character_names()
     if names:
@@ -66,10 +76,12 @@ def build_guide(docs: DocsStore, cfg) -> str:
         _, sections = parse_sheet(docs.character_sheet(name))
         notes = _bullets(sections.get(CANON_NOTES, ""), cfg.character_notes_limit)
         seen = _bullets(sections.get(OBSERVED, ""), cfg.character_observed_limit)
+        homes = [line[2:] for line in sections.get(WORLDS, "").splitlines() if line.startswith("- ")]
+        title = f"### {name}" + (f" ({', '.join(homes)})" if homes else "")
         if not notes and not seen:
-            parts.append(f"### {name}\n- (description on file, no notes extracted yet)")
+            parts.append(f"{title}\n- (description on file, no notes extracted yet)")
             continue
-        block = [f"### {name}", *notes]
+        block = [title, *notes]
         if seen:
             block += ["*Seen in roleplay:*", *seen]
         parts.append("\n".join(block))

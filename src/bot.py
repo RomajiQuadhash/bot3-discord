@@ -107,6 +107,20 @@ class Bot(commands.Bot):
         }
         return not (related & self.canon_channel_ids)
 
+    def world_of(self, channel) -> str:
+        """The world a channel or thread belongs to: the name of its channel group.
+
+        A group counts as a world only if roleplay can happen somewhere in it,
+        so a group holding nothing but description channels is not one.
+        """
+        if not self.settings.rp.worlds_from_categories:
+            return ""
+        category = getattr(channel, "category", None)
+        if category is None:
+            return ""
+        members = [*category.text_channels, *category.forums]
+        return category.name if any(self.is_open_channel(c) for c in members) else ""
+
     def is_rp_channel(self, channel) -> bool:
         """May the bot roleplay in this channel or thread?"""
         if self.rp_everywhere:

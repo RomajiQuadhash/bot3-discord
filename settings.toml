@@ -60,6 +60,10 @@ debounce_seconds = 2.0
 sticky_messages = 2
 # How many characters the bot is given sheets for in one scene.
 max_cast = 4
+# Treat each channel group (category) that has roleplay channels as its own
+# world: notes are filed per world, sheets record which worlds a character is
+# known in, and the model is told which world a scene is in.
+worlds_from_categories = true
 # Put the speaking character's name in bold above each reply.
 name_tag = true
 # Smallest reply the time budget may force, in tokens. The first reply in a

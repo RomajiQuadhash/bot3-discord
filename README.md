@@ -44,7 +44,8 @@ Everything the bot knows about the world lives under `paths.docs_dir`:
 | Path | Purpose |
 |---|---|
 | `premise.md` | The setting in a few paragraphs |
-| `world.md` | World notes |
+| `world.md` | Notes on the setting as a whole |
+| `worlds/<name>.md` | Notes on one world (one channel group) |
 | `characters/<name>.md` | One sheet per character, starting with a `# Name` heading |
 | `state/channels.json` | Per-channel reply mode, length and optional pinned character |
 | `state/voices.json` | Which character each recent bot message was spoken as |
@@ -101,6 +102,22 @@ the channels named in `.env` and updates the docs folder:
   replies are not used as a source. The channels the bot roleplays in are
   read this way too unless `collate.include_rp_channels` is turned off, so it
   keeps learning from the scenes it takes part in.
+
+### Worlds
+
+With `rp.worlds_from_categories` on (the default), each channel group that
+contains roleplay channels is treated as its own world, named after the group:
+
+- Notes taken from a world's channels are filed in `worlds/<name>.md`; notes
+  from anywhere else go in `world.md`, for the setting as a whole.
+- Each character sheet gets a **Worlds** section listing the worlds they are
+  described or seen in.
+- The model is told the list of worlds, which one the current scene is in, and
+  that world's notes, and that a character finds other worlds unfamiliar unless
+  their notes say otherwise.
+
+Rules about how the worlds relate, such as who can cross between them, belong
+in `premise.md`.
 
 Each sheet puts canon first, so when a prompt has to be cut to size it is the
 roleplay observations that are dropped. Sheets are plain Markdown: edit them
