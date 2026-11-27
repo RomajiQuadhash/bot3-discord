@@ -18,6 +18,10 @@ class GenParams:
     min_p: float = 0.05
     repeat_penalty: float = 1.08
     stop: list[str] = field(default_factory=list)
+    # Fixed seed for repeatable comparisons; None lets the server pick.
+    seed: int | None = None
+    # When set, the reply is constrained to JSON matching this schema.
+    json_schema: dict | None = None
 
 
 @dataclass
@@ -31,6 +35,7 @@ class GenResult:
     model: str
     # Filled in when the backend reports its own timings.
     prompt_seconds: float | None = None
+    prompt_tokens_read: int | None = None  # prompt tokens not served from cache
     tokens_per_second: float | None = None
 
     @property
@@ -38,8 +43,58 @@ class GenResult:
         return self.finish_reason == "length"
 
 
+class Pace:
+    """Learns how fast the backend reads and writes, to budget each reply.
+
+    Reading matters as much as writing on slow hardware: the server caches the
+    previous prompt, so a reply in the same scene only reads what is new, while
+    the first reply after a change of scene reads everything.
+    """
+
+    def __init__(self) -> None:
+        self.write_tps: float | None = None
+        self.read_tps: float | None = None
+        self.chars_per_token = 3.5
+        self._cached_prompt = ""
+
+    @staticmethod
+    def _flatten(messages: list[Message]) -> str:
+        return "\n".join(m["content"] for m in messages)
+
+    @staticmethod
+    def _blend(old: float | None, new: float) -> float:
+        return new if old is None else 0.7 * old + 0.3 * new
+
+    def budget_tokens(self, messages: list[Message], max_seconds: float) -> int | None:
+        """Tokens that can be written within max_seconds, after reading this prompt."""
+        if not self.write_tps:
+            return None
+        text = self._flatten(messages)
+        shared = 0
+        for a, b in zip(text, self._cached_prompt):
+            if a != b:
+                break
+            shared += 1
+        unread_tokens = (len(text) - shared) / self.chars_per_token
+        read_seconds = unread_tokens / self.read_tps if self.read_tps else 6.0
+        return max(int(self.write_tps * (max_seconds - read_seconds - 1.0)), 0)
+
+    def record(self, messages: list[Message], result: GenResult) -> None:
+        text = self._flatten(messages)
+        self._cached_prompt = text
+        if result.prompt_tokens:
+            self.chars_per_token = len(text) / result.prompt_tokens
+        if result.tokens_per_second and result.completion_tokens >= 16:
+            self.write_tps = self._blend(self.write_tps, result.tokens_per_second)
+        if result.prompt_seconds and (result.prompt_tokens_read or 0) >= 50:
+            self.read_tps = self._blend(
+                self.read_tps, result.prompt_tokens_read / result.prompt_seconds
+            )
+
+
 class ChatBackend(Protocol):
     name: str
+    pace: "Pace"
 
     async def chat(self, messages: list[Message], params: GenParams) -> GenResult: ...
 
@@ -60,6 +115,7 @@ class LlamaCppBackend:
         self.model = model
         self._timeout = aiohttp.ClientTimeout(total=timeout)
         self._session: aiohttp.ClientSession | None = None
+        self.pace = Pace()
 
     async def chat(self, messages: list[Message], params: GenParams) -> GenResult:
         if self._session is None:
@@ -76,6 +132,13 @@ class LlamaCppBackend:
         }
         if params.stop:
             body["stop"] = params.stop
+        if params.seed is not None:
+            body["seed"] = params.seed
+        if params.json_schema is not None:
+            body["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "reply", "schema": params.json_schema, "strict": True},
+            }
 
         started = time.monotonic()
         async with self._session.post(f"{self.base_url}/v1/chat/completions", json=body) as resp:
@@ -87,7 +150,7 @@ class LlamaCppBackend:
         choice = data["choices"][0]
         usage = data.get("usage", {})
         timings = data.get("timings", {})
-        return GenResult(
+        result = GenResult(
             text=(choice["message"].get("content") or "").strip(),
             seconds=seconds,
             prompt_tokens=usage.get("prompt_tokens", 0),
@@ -96,8 +159,11 @@ class LlamaCppBackend:
             backend=self.name,
             model=self.model,
             prompt_seconds=timings["prompt_ms"] / 1000 if "prompt_ms" in timings else None,
+            prompt_tokens_read=timings.get("prompt_n"),
             tokens_per_second=timings.get("predicted_per_second"),
         )
+        self.pace.record(messages, result)
+        return result
 
     async def aclose(self) -> None:
         if self._session:
