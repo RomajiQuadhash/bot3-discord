@@ -1,0 +1,130 @@
+"""Start and stop a local llama.cpp `llama-server` process."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import subprocess
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import aiohttp
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class LlamaServerConfig:
+    exe: Path
+    model: Path
+    ctx_size: int = 8192
+    gpu_layers: str = "auto"
+    threads: int = 4
+    port: int = 8177
+    host: str = "127.0.0.1"
+    extra_args: list[str] = field(default_factory=list)
+    log_path: Path | None = None
+
+    @property
+    def base_url(self) -> str:
+        return f"http://{self.host}:{self.port}"
+
+    def command(self) -> list[str]:
+        return [
+            str(self.exe),
+            "-m", str(self.model),
+            "-c", str(self.ctx_size),
+            "-ngl", str(self.gpu_layers),
+            "-t", str(self.threads),
+            "--host", self.host,
+            "--port", str(self.port),
+            # One slot, so the whole context window serves a single conversation.
+            "-np", "1",
+            *self.extra_args,
+        ]
+
+
+class LlamaServerError(RuntimeError):
+    pass
+
+
+class LlamaServer:
+    """Owns one llama-server child process. Use as an async context manager."""
+
+    def __init__(self, config: LlamaServerConfig) -> None:
+        self.config = config
+        self._proc: subprocess.Popen | None = None
+        self._log = None
+        self.load_seconds: float | None = None
+
+    async def start(self, timeout: float = 900.0) -> float:
+        cfg = self.config
+        for path in (cfg.exe, cfg.model):
+            if not path.exists():
+                raise LlamaServerError(f"Not found: {path}")
+
+        if cfg.log_path:
+            cfg.log_path.parent.mkdir(parents=True, exist_ok=True)
+            self._log = open(cfg.log_path, "w", encoding="utf-8", errors="replace")
+        out = self._log or subprocess.DEVNULL
+
+        logger.info("Starting llama-server: %s", " ".join(cfg.command()))
+        started = time.monotonic()
+        self._proc = subprocess.Popen(
+            cfg.command(), cwd=cfg.exe.parent, stdout=out, stderr=subprocess.STDOUT
+        )
+
+        async with aiohttp.ClientSession() as session:
+            while True:
+                if self._proc.poll() is not None:
+                    code = self._proc.returncode
+                    self._close_log()
+                    raise LlamaServerError(
+                        f"llama-server exited with code {code} while loading{self._log_tail()}"
+                    )
+                if time.monotonic() - started > timeout:
+                    await self.stop()
+                    raise LlamaServerError(f"llama-server not ready after {timeout:.0f}s")
+                try:
+                    async with session.get(
+                        f"{cfg.base_url}/health", timeout=aiohttp.ClientTimeout(total=2)
+                    ) as resp:
+                        if resp.status == 200:
+                            break
+                except (aiohttp.ClientError, asyncio.TimeoutError):
+                    pass
+                await asyncio.sleep(0.5)
+
+        self.load_seconds = time.monotonic() - started
+        logger.info("llama-server ready in %.1fs", self.load_seconds)
+        return self.load_seconds
+
+    async def stop(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc and proc.poll() is None:
+            proc.terminate()
+            try:
+                await asyncio.to_thread(proc.wait, 15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                await asyncio.to_thread(proc.wait)
+        self._close_log()
+
+    def _close_log(self) -> None:
+        if self._log:
+            self._log.close()
+            self._log = None
+
+    def _log_tail(self, lines: int = 15) -> str:
+        path = self.config.log_path
+        if not path or not path.exists():
+            return ""
+        text = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        return "\n--- server log tail ---\n" + "\n".join(text[-lines:])
+
+    async def __aenter__(self) -> "LlamaServer":
+        await self.start()
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        await self.stop()
