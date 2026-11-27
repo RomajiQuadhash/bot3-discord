@@ -77,8 +77,10 @@ interval_minutes = 30
 include_rp_channels = true
 # Size of one batch of messages handed to the model, in characters.
 chunk_chars = 3500
-# Cap on the model's answer for one batch, in tokens.
-max_tokens = 700
+# Cap on the model's answer for one batch, in tokens. An answer that hits the
+# cap is thrown away and the batch redone in halves, so a cap that is too low
+# costs more time than it saves.
+max_tokens = 1000
 # The first time a roleplay channel is read, only this many recent messages
 # are taken. Channels with the server's own descriptions are always read in full.
 first_run_lore_messages = 200
