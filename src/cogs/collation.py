@@ -445,7 +445,37 @@ class Collation(commands.Cog):
         if queue.get("rebuild_canon"):
             summary = await self.rebuild_canon()
             await self._notice(f"Finished re-reading the descriptions with the corrected rules. {summary}")
+            queue.pop("rebuild_canon")
+            queue_path.write_text(json.dumps(queue), encoding="utf-8")
+        if queue.get("review_notes"):
+            # Rules first, so the review sees sheets that are already separated.
+            await self.apply_rule_changes()
+            summary = await self.review_notes()
+            await self._notice(f"Finished checking my notes. {summary}")
         queue_path.unlink()
+
+    async def review_notes(self) -> str:
+        """Go back over the notes and move the ones filed under the wrong character."""
+        async with self._running:
+            self._backup_sheets()
+            self.collator._report(f"\n## Notes reviewed {time.strftime('%Y-%m-%d %H:%M')}\n")
+            by_name = self.collator.move_notes_by_subject()
+            by_model = checked = 0
+            if self.cfg.tidy_with_model:
+                for name in self.docs.character_names():
+                    by_model += await self._politely(
+                        lambda name=name: self.collator.review_sheet_with_model(name)
+                    )
+                    checked += 1
+                    if checked % 20 == 0:
+                        self.logger.info(f"Notes review: {checked} sheets checked, {by_model} notes moved")
+            summary = (
+                f"Moved {by_name} notes that named a different character, and {by_model} more "
+                f"on the model's judgement after checking {checked} sheets. Every move is listed "
+                "in tidy-report.md, and the sheets were backed up first."
+            )
+            self.logger.info(summary)
+            return summary
 
     async def _notice(self, text: str) -> None:
         """A small-print line in the first roleplay channel, when there is one."""

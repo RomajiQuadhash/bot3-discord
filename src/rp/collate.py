@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from rp.cast import mention_position, same_character, same_name
+from rp.cast import find_mentions, mention_position, same_character, same_name
 from rp.docs import DocsStore, slugify
 from rp.rules import Rule
 from services.llm import ChatBackend, GenParams
@@ -103,6 +103,31 @@ SORT_INSTRUCTIONS = (
     "about {versioned}. Pick a note only when it clearly belongs with the known notes about "
     '{versioned}; when unsure, leave it out. Answer with JSON only: {{"move": [numbers]}}'
 )
+REVIEW_INSTRUCTIONS = (
+    "You are checking reference notes for a roleplay server. Every note below is filed under "
+    "the character {name}. A few may have been filed there by mistake. A note belongs to {name} "
+    "if it describes them, something they did, said, own or want, or their relationship with "
+    "someone else. A note is misplaced only if its subject is clearly a different character, or "
+    "it is a general fact about the setting that says nothing about {name}. Different versions "
+    "of a character, such as one with a prefix on the name, are different characters. List only "
+    "the misplaced notes, each with who it is about: one of the names offered, or \"setting\". "
+    "When unsure, leave the note out. Most notes are where they should be. "
+    'Answer with JSON only: {{"misplaced": [{{"note": 3, "about": "Name"}}]}}'
+)
+REVIEW_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "misplaced": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"note": {"type": "integer"}, "about": {"type": "string"}},
+                "required": ["note", "about"],
+            },
+        }
+    },
+    "required": ["misplaced"],
+}
 SORT_SCHEMA = {
     "type": "object",
     "properties": {"move": {"type": "array", "items": {"type": "integer"}}},
@@ -660,6 +685,111 @@ class Collator:
         if removed:
             plain_path.write_text(render_sheet(title, sections), encoding="utf-8")
         return removed
+
+    # --- reviewing its own notes ---------------------------------------------
+    def _move_note(self, note: str, section: str, source_title: str, target: Path, title: str, why: str) -> None:
+        """Add a note to another file (unless it is already there) and log the move."""
+        existing_title, sections = parse_sheet(target.read_text(encoding="utf-8")) if target.exists() else ("", {})
+        merged, added = merge_facts(_bullets(sections.get(section, "")), [note])
+        if added:
+            sections[section] = "\n".join(f"- {n}" for n in merged)
+            target.write_text(render_sheet(existing_title or title, sections), encoding="utf-8")
+        self._report(f"- Moved from **{source_title}** to **{title}** ({why}): {note}")
+
+    def move_notes_by_subject(self) -> int:
+        """Move notes whose subject is plainly another character. Uses no model.
+
+        A note is moved only when it never names the sheet's own character and
+        opens with the name of a different character who has a sheet.
+        """
+        names = self.docs.character_names()
+        moved = 0
+        for name in names:
+            path = self.docs.root / "characters" / f"{slugify(name)}.md"
+            if not path.exists():
+                continue
+            title, sections = parse_sheet(path.read_text(encoding="utf-8"))
+            others = [n for n in names if n != name]
+            changed = False
+            for section in (CANON_NOTES, OBSERVED):
+                keep = []
+                for note in _bullets(sections.get(section, "")):
+                    opener = find_mentions(others, note[:60])
+                    about_self = mention_position(name, note) >= 0
+                    if opener and opener[0][0] <= 4 and not about_self:
+                        subject = opener[0][1]
+                        target = self.docs.root / "characters" / f"{slugify(subject)}.md"
+                        self._move_note(note, section, title, target, subject, "it is about them, by name")
+                        moved += 1
+                        changed = True
+                    else:
+                        keep.append(note)
+                sections[section] = "\n".join(f"- {n}" for n in keep)
+            if changed:
+                path.write_text(render_sheet(title, sections), encoding="utf-8")
+        return moved
+
+    async def review_sheet_with_model(self, name: str) -> int:
+        """Ask the model which notes on one sheet are not about that character.
+
+        Only notes that never name the character are put to it: those are the
+        ones that can have strayed. Each one it flags goes to the named
+        character's sheet, or to the notes on the character's world.
+        """
+        path = self.docs.root / "characters" / f"{slugify(name)}.md"
+        if not path.exists():
+            return 0
+        title, sections = parse_sheet(path.read_text(encoding="utf-8"))
+        doubtful = [
+            (section, note)
+            for section in (CANON_NOTES, OBSERVED)
+            for note in _bullets(sections.get(section, ""))
+            if mention_position(name, note) < 0
+        ]
+        if not doubtful:
+            return 0
+        others = [n for n in self.docs.character_names() if n != name]
+        offered = [n for _, n in find_mentions(others, " ".join(note for _, note in doubtful))][:12]
+        about = " ".join(sections.get(CANON_TEXT, "").split())[:400]
+        content = (
+            f"Filed under: {name}\n"
+            + (f"What is known about {name}: {about}\n" if about else "")
+            + f"Names you may use: {', '.join([*offered, 'setting'])}\nNotes:\n"
+            + "\n".join(f"{i}. {note}" for i, (_, note) in enumerate(doubtful, 1))
+        )
+        data, _ = await self._ask(REVIEW_INSTRUCTIONS.format(name=name), content, REVIEW_SCHEMA)
+        picks = {}
+        for item in data.get("misplaced", []):
+            if isinstance(item, dict) and isinstance(item.get("note"), int) and 1 <= item["note"] <= len(doubtful):
+                picks[item["note"]] = str(item.get("about", "")).strip()
+        # A model that wants most of a sheet gone has misunderstood the job.
+        if not picks or (len(doubtful) >= 4 and len(picks) > len(doubtful) * 0.6):
+            if picks:
+                logger.warning("Model flagged most notes of one sheet; left it alone")
+            return 0
+
+        worlds = _bullets(sections.get(WORLDS, ""))
+        moved = []
+        for number, target_name in picks.items():
+            section, note = doubtful[number - 1]
+            if target_name.lower() == "setting":
+                if len(worlds) == 1:
+                    target, heading = self.docs.root / "worlds" / f"{slugify(worlds[0])}.md", worlds[0]
+                else:
+                    target, heading = self.docs.root / "world.md", "World"
+            else:
+                known = next((n for n in offered if same_name(n, target_name)), None)
+                if not known:
+                    continue
+                target, heading = self.docs.root / "characters" / f"{slugify(known)}.md", known
+            self._move_note(note, section, title, target, heading, "model's judgement")
+            moved.append((section, note))
+        if moved:
+            for section in (CANON_NOTES, OBSERVED):
+                keep = [n for n in _bullets(sections.get(section, "")) if (section, n) not in moved]
+                sections[section] = "\n".join(f"- {n}" for n in keep)
+            path.write_text(render_sheet(title, sections), encoding="utf-8")
+        return len(moved)
 
     async def sort_version_with_model(self, plain: str, versioned: str, prefix: str, note: str = "") -> int:
         """Ask the model which remaining notes under the plain name belong to the versioned one."""
