@@ -496,6 +496,22 @@ class Collator:
         return added
 
     async def _consolidate(self, facts: list[str]) -> list[str]:
+        """Have the model merge duplicates in a long list of notes.
+
+        Restricted notes and the rest are condensed apart. Given together,
+        the model would be free to fold a restricted note into an open one,
+        or to drop the mark, and what it wrote back would be taken as it is.
+        """
+        open_notes = [f for f in facts if not content.is_marked(f)]
+        restricted = [content.plain(f) for f in facts if content.is_marked(f)]
+        result: list[str] = []
+        for group, marked in ((open_notes, False), (restricted, True)):
+            # A handful of notes is not worth a model call.
+            shorter = await self._condense(group) if len(group) > 8 else group
+            result += [content.mark(f) if marked else content.plain(f) for f in shorter]
+        return result
+
+    async def _condense(self, facts: list[str]) -> list[str]:
         data, _ = await self._ask(
             CONSOLIDATE_INSTRUCTIONS, "\n".join(f"- {f}" for f in facts), CONSOLIDATE_SCHEMA
         )
