@@ -245,6 +245,36 @@ def render_sheet(title: str, sections: dict[str, str]) -> str:
     return "\n\n".join(parts) + "\n"
 
 
+def merge_rebuilt(live: dict[str, str], rebuilt: dict[str, str]) -> dict[str, str]:
+    """A live sheet's sections with its canon replaced by a rebuild's.
+
+    Only what comes from the description channels is replaced: the
+    description and the canon notes. Roleplay notes, the owner's notes and
+    anything else in the sheet stay as they are.
+
+    The rebuilt notes come back unmarked. A note that was restricted before,
+    by the model's judgement or by hand, and comes back word for word is
+    restricted still: the model does not look twice at text it has judged,
+    so nothing else would mark it again. Likewise a description that had
+    been held back entirely stays held back.
+    """
+    sections = dict(live)
+    for section in (CANON_TEXT, RESTRICTED_TEXT, CANON_NOTES):
+        sections.pop(section, None)
+        if rebuilt.get(section):
+            sections[section] = rebuilt[section]
+    was_marked = {content.plain(n) for n in _bullets(live.get(CANON_NOTES, "")) if content.is_marked(n)}
+    if was_marked and sections.get(CANON_NOTES):
+        sections[CANON_NOTES] = "\n".join(
+            f"- {content.mark(n) if content.plain(n) in was_marked else n}" for n in _bullets(sections[CANON_NOTES])
+        )
+    if live.get(RESTRICTED_TEXT) and not live.get(CANON_TEXT) and sections.get(CANON_TEXT):
+        sections[RESTRICTED_TEXT] = (sections.get(RESTRICTED_TEXT, "") + "\n\n" + sections.pop(CANON_TEXT)).strip()
+    if rebuilt.get(WORLDS) and not sections.get(WORLDS):
+        sections[WORLDS] = rebuilt[WORLDS]
+    return sections
+
+
 def _bullets(body: str) -> list[str]:
     return [line[2:].strip() for line in body.splitlines() if line.startswith("- ")]
 
@@ -751,11 +781,12 @@ class Collator:
         """Mark or unmark the notes already on file after a rule's `restricted` setting changes.
 
         Uses the log of where each note came from, and no model. A note is
-        marked when every place it was learned from is now restricted, and
-        unmarked when a rule that covered it has been lifted and some place
-        it came from is not restricted. Notes no rule change touches are left
-        as they are, so marks a person set by hand survive. The owner's own
-        notes are never changed. Returns (marked, unmarked, descriptions moved).
+        marked when every place it was learned from is now restricted. It is
+        unmarked when a rule that covered it has been lifted and some place it
+        came from is not restricted, but only if a rule was what marked it:
+        a mark set by a person, or by the model's own judgement, is not a
+        rule's to take away. The owner's own notes are never changed.
+        Returns (marked, unmarked, descriptions moved).
         """
         gained, lost = self.restriction_changes(rules)
         now = {name for name, rule in rules.items() if rule.restricted}
@@ -769,10 +800,16 @@ class Collator:
         # channel or thread it came from, and its world (its channel group).
         origins: dict[str, list[set[str]]] = {}
         described_from: dict[str, list[set[str]]] = {}
+        # Which notes a rule marked: those filed already marked from a
+        # restricted source, and those marked here on an earlier occasion.
+        by_rule_path = self.log_root / "state" / "restricted-by-rule.json"
+        by_rule = set(json.loads(by_rule_path.read_text(encoding="utf-8"))) if by_rule_path.exists() else set()
         for line in filter(str.strip, log.read_text(encoding="utf-8").splitlines()):
             entry = json.loads(line)
             names = {normalise(entry.get("source") or ""), normalise(entry.get("world") or "")} - {""}
             origins.setdefault(content.plain(entry["fact"]), []).append(names)
+            if entry.get("restricted"):
+                by_rule.add(content.plain(entry["fact"]))
             if entry.get("kind") == "canon":
                 described_from.setdefault(entry["file"], []).append(names)
 
@@ -794,8 +831,10 @@ class Collator:
                 for note in notes:
                     where = origins.get(content.plain(note), [])
                     if where and to_mark(where) and not content.is_marked(note):
+                        by_rule.add(content.plain(note))
                         note, marked = content.mark(note), marked + 1
-                    elif where and to_unmark(where) and content.is_marked(note):
+                    elif where and to_unmark(where) and content.is_marked(note) and content.plain(note) in by_rule:
+                        by_rule.discard(content.plain(note))
                         note, unmarked = content.plain(note), unmarked + 1
                     updated.append(note)
                 if updated != notes:
@@ -811,6 +850,7 @@ class Collator:
             if changed:
                 path.write_text(render_sheet(title, sections), encoding="utf-8")
         state.write_text(json.dumps(sorted(now)), encoding="utf-8")
+        by_rule_path.write_text(json.dumps(sorted(by_rule), ensure_ascii=False), encoding="utf-8")
         self._report(
             f"- Restricted marks brought in line with the channel rules: {marked} notes marked, "
             f"{unmarked} unmarked, {moved} descriptions moved."

@@ -27,12 +27,11 @@ from rp.collate import (
     WORLDS,
     Collator,
     SourceMessage,
-    _bullets,
     chunk_messages,
+    merge_rebuilt,
     parse_sheet,
     render_sheet,
 )
-from rp import content
 from rp import notes as notes_tools
 from rp import ooc
 from rp.content import RESTRICTED_TEXT
@@ -597,31 +596,7 @@ class Collation(commands.Cog):
                     parse_sheet(live_files[relative].read_text(encoding="utf-8")) if relative in live_files else ("", {})
                 )
                 if relative in live_files:
-                    sections = dict(live)
-                    for section in (CANON_TEXT, RESTRICTED_TEXT, CANON_NOTES):
-                        sections.pop(section, None)
-                        if rebuilt.get(section):
-                            sections[section] = rebuilt[section]
-                    # The rebuilt notes come back unmarked. A note that was
-                    # restricted before, by the model's judgement or by hand,
-                    # and comes back word for word is restricted still; the
-                    # model does not look twice at text it has judged, so
-                    # nothing else would mark it again.
-                    was_marked = {
-                        content.plain(n) for n in _bullets(live.get(CANON_NOTES, "")) if content.is_marked(n)
-                    }
-                    if was_marked and sections.get(CANON_NOTES):
-                        sections[CANON_NOTES] = "\n".join(
-                            f"- {content.mark(n) if content.plain(n) in was_marked else n}"
-                            for n in _bullets(sections[CANON_NOTES])
-                        )
-                    # Likewise a description that was held back entirely.
-                    if live.get(RESTRICTED_TEXT) and not live.get(CANON_TEXT) and sections.get(CANON_TEXT):
-                        sections[RESTRICTED_TEXT] = (
-                            sections.get(RESTRICTED_TEXT, "") + "\n\n" + sections.pop(CANON_TEXT)
-                        ).strip()
-                    if rebuilt.get(WORLDS) and not sections.get(WORLDS):
-                        sections[WORLDS] = rebuilt[WORLDS]
+                    sections = merge_rebuilt(live, rebuilt)
                 else:
                     # A sheet the rebuild created: take it whole.
                     sections = dict(rebuilt)
