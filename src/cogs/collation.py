@@ -94,7 +94,9 @@ class Collation(commands.Cog):
 
     async def _announce_caught_up(self) -> None:
         """Say in the roleplay channel that the catch-up read has finished."""
-        if not self.cfg.announce_catch_up:
+        # Only a big read is worth a line in the channel. A start-up that finds
+        # a handful of new messages says nothing.
+        if not self.cfg.announce_catch_up or self.last_totals.get("messages", 0) < self.cfg.announce_min_messages:
             return
         bot = self.bot
         # With a list of roleplay channels, use the first; with "all" there is

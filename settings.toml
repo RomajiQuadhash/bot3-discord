@@ -78,8 +78,11 @@ other_sheet_chars = 1200
 # Minutes between checks for new messages after the catch-up on wake. 0 = only on wake.
 interval_minutes = 30
 # Post a one-line notice in the roleplay channel when the catch-up read that
-# runs at start-up has finished (only if it read anything).
+# runs at start-up has finished, but only if it was a big one: at least
+# announce_min_messages messages. Rebuilds and note reviews always post a
+# line when they finish, whatever this is set to.
 announce_catch_up = true
+announce_min_messages = 500
 # Also learn from the channels the bot roleplays in (never from its own replies).
 include_rp_channels = true
 # Size of one batch of messages handed to the model, in characters.
