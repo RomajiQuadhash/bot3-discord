@@ -1,9 +1,101 @@
 # bot3-discord (local roleplay fork)
 
-A Discord roleplay bot that runs a quantized model on your own machine through
-[llama.cpp](https://github.com/ggml-org/llama.cpp). It plays characters from a
-folder of Markdown notes and matches reply length to the scene. No hosted API
-is used by default.
+A Discord roleplay partner that runs on your own PC. It reads your server's
+world and characters for itself, works out from the scene who should speak,
+and answers within a time budget on a mid-range graphics card. The model runs
+through [llama.cpp](https://github.com/ggml-org/llama.cpp); no hosted API is
+used by default.
+
+Forked from [starsnatched/bot3-discord](https://github.com/starsnatched/bot3-discord)
+and rebuilt around local roleplay.
+
+## What it is built for
+
+- **Modest hardware.** A 12B model on a 6 GB Intel Arc card that also drives
+  the display, at about 6 tokens a second. Reply length is planned from the
+  speed measured on your machine, so an answer lands inside the time you set
+  (45 seconds by default). See [Reply length and the time budget](#reply-length-and-the-time-budget).
+- **A PC you are also using.** The model runs at low priority on a fixed
+  share of the card, and a roleplay reply interrupts the bot's background
+  reading.
+- **Learning the server without being told.** It reads your description
+  channels and past roleplay into one Markdown sheet per character, picks up
+  where it left off after being switched off, and is the only thing that
+  reads the server. See [How the bot learns the server](#how-the-bot-learns-the-server).
+- **No commands to roleplay.** Name a character and it answers as them,
+  keeps the exchange going, and never speaks for a character a person is
+  playing, including ones posted through proxy tools. See
+  [Who speaks, and when](#who-speaks-and-when).
+- **Servers with more than one world.** Each channel group is its own world,
+  alternate versions of a character stay separate, and a character known by
+  another name in one place can be folded into one sheet. See
+  [Worlds](#worlds) and [Rules for particular channels](#rules-for-particular-channels).
+- **Notes you can correct from Discord.** Remove, reword, move or merge what
+  it has on file, with undo. Your corrections outrank what it gathered and
+  survive a rebuild. See [COMMANDS.md](COMMANDS.md#correcting-its-notes).
+- **Characters it knows little about.** A name and a scene are enough: it
+  improvises, accepts whatever strange thing is dropped into the scene, and
+  stays consistent with what has been said.
+
+### In a scene
+
+Nobody picks a character for the bot. With sheets on file for Wren and Rook,
+and Sam playing Rook:
+
+> **Dana:** Wren, is the lighthouse lamp still out?
+>
+> **Bot:** **Wren**<br>
+> *She sets down the oil can and wipes her hands.* "Out since the storm. I
+> have the new wick, but nobody will row me across."
+>
+> **Dana:** Then who lit it last night?
+>
+> **Bot:** **Wren**<br>
+> "Not me. And I hold the only key."
+>
+> **Sam:** *Rook looks up from the lock he is filing.* "Don't look at me."
+
+The bot answered as Wren because she was named, carried on with Dana without
+being named again, and stayed silent after Sam's line: Rook has a sheet, but
+a person is playing him.
+
+## What it runs on
+
+Developed and measured on one PC: an Intel Arc A380 (6 GB) that also drives
+the display, 32 GB of RAM, Windows 11, llama.cpp's Vulkan build, and
+the MN-12B-Mag-Mell-R1 model at Q4_K_M with an 8,192-token context.
+
+| Where the model runs | Writing | Reading the prompt |
+|---|---|---|
+| Arc A380, 16 of the model's layers on the card | about 6 tokens/s | about 100 tokens/s |
+| CPU only, 3 threads | 4 to 5 tokens/s | about 20 tokens/s |
+
+Reading speed is what the card buys. The first reply in a scene has to read
+the whole prompt, which is where a CPU-only setup falls behind.
+
+A card that also drives the display has less free memory than its label
+says: about 4.4 GB of the 6 here. Putting more of the model on the card than
+fits makes it slower than the CPU, so `gpu_layers` is set by hand rather
+than left on `auto`.
+
+**Other graphics cards.** Nothing in the bot is specific to Intel or to
+Vulkan. It starts whichever `llama-server` you point `server_exe` at, and
+llama.cpp publishes builds for most hardware: Vulkan runs on Intel, AMD and
+NVIDIA cards, and there are CUDA builds for NVIDIA and Metal builds for Macs.
+Only the combination above has been tested. On different hardware, run
+`bench/probe_runtime.py` first (see
+[Measuring speed and comparing models](#measuring-speed-and-comparing-models))
+to find a `gpu_layers` value that is fast and leaves the PC usable.
+
+## What it is not
+
+- One server per running copy, and one reply at a time.
+- Not quick on a first reply: reading a new scene can take longer than the
+  time budget. Later replies in the same scene are faster.
+- It does not notice edited or deleted messages until asked to re-read the
+  descriptions with `/notes rebuild`.
+- Tested on Windows only. `start.bat` and the low-priority setting are the
+  only Windows-specific parts, but nothing else has been tried elsewhere.
 
 ## Setup
 
@@ -43,14 +135,17 @@ Everything the bot knows about the world lives under `paths.docs_dir`:
 
 | Path | Purpose |
 |---|---|
-| `premise.md` | The setting in a few paragraphs |
+| `premise.md` | The setting in a few paragraphs. You write this. |
 | `world.md` | Notes on the setting as a whole |
 | `worlds/<name>.md` | Notes on one world (one channel group) |
 | `characters/<name>.md` | One sheet per character, starting with a `# Name` heading |
-| `state/channels.json` | Per-channel reply mode, length and optional pinned character |
-| `state/voices.json` | Which character each recent bot message was spoken as |
-| `state/checkpoint.json` | Last message read in each channel and thread |
+| `channel-rules.toml` | Conventions for particular channels, if any |
 | `output/rp_output.md` | Every reply the bot has written, with model and timing |
+
+The bot writes the notes and sheets itself, and they are plain Markdown you
+can read and edit. Its checkpoints, logs and records of corrections sit
+beside them in `state/` and `logs/`; [DEVELOPMENT.md](DEVELOPMENT.md) lists
+every file. None of it is ever committed to git.
 
 A character with no sheet can still be voiced; the bot improvises and stays
 consistent with the scene.
@@ -163,30 +258,17 @@ If `GUIDE_CHANNEL_ID` is set, the bot posts a Markdown digest of its notes to
 that channel. The `[guide]` settings bound how often; inside those bounds it
 posts when enough has changed to be worth reading.
 
-## Commands
+## Commands and guides
 
-[COMMANDS.md](COMMANDS.md) explains every command and how the bot behaves in
-roleplay, for everyone on the server; `/help` links to it from Discord.
-Running the bot day to day (starting, stopping safely, keeping notes current)
-is in [OPERATIONS.md](OPERATIONS.md). Where things are in the code, and how
-to change them, is in [DEVELOPMENT.md](DEVELOPMENT.md).
+| Guide | For | Covers |
+|---|---|---|
+| [COMMANDS.md](COMMANDS.md) | Everyone on the server | How the bot behaves in roleplay, and every command. `/help` in Discord links here. |
+| [OPERATIONS.md](OPERATIONS.md) | Whoever runs the bot | Starting, stopping safely, keeping its notes current, troubleshooting |
+| [DEVELOPMENT.md](DEVELOPMENT.md) | Whoever changes it | Where things are in the code and the docs folder, and how to add to them |
 
-The main ones, in brief. Changing settings requires the Manage Messages
-permission.
-
-| Command | Effect |
-|---|---|
-| `/rp respond <conversational, addressed, always, off>` | When to reply. `conversational` (default) also keeps an exchange going; `addressed` needs a mention, reply or name every time |
-| `/rp length <auto, brief, short, medium, long>` | Set reply length; `auto` mirrors the scene |
-| `/rp pin <character>` | Optional: force one character in this channel |
-| `/rp unpin` | Go back to choosing the speaker from the scene |
-| `/rp status` | Show this channel's setup |
-| `/rp characters` | List characters with a sheet |
-| `/collate` | Read new messages now and update the notes |
-| `/guide` | Post the guide now |
-| `/help` | A short list of the commands, and a link to the operating guide |
-| `/version [number]` | The current version and its release notes, or those of an earlier version |
-| `/add-version <number> [notes]` | Owner only: record a version and its release notes |
+In brief: `/rp` sets how the bot behaves in a channel, `/notes` corrects what
+it has on file, `/collate` reads new messages now, `/version` shows what
+changed, and `/help` lists them all.
 
 ## Reply length and the time budget
 
