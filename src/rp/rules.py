@@ -45,6 +45,13 @@ TEMPLATE = '''\
 #   skip = true
 #       Do not learn from this channel at all.
 #
+#   restricted = true
+#       What the bot learns here is restricted: it is only used in the places
+#       the server allows restricted notes (see content.allow_restricted_in in
+#       the settings). Put it on a channel group to make a whole world
+#       restricted. Changing this needs no re-read: notes already on file are
+#       marked or unmarked the next time the bot checks for messages.
+#
 # Example:
 #
 # ["some-channel"]
@@ -71,12 +78,16 @@ class Rule:
     world: str = ""
     note: str = ""
     skip: bool = False
+    restricted: bool = False
 
     def __bool__(self) -> bool:
         return self != Rule()
 
     def fingerprint(self) -> str:
-        return hashlib.sha1(repr(sorted(asdict(self).items())).encode()).hexdigest()[:12]
+        # What a channel has to be read again for. "restricted" is left out:
+        # changing it re-marks the notes already on file, with no re-read.
+        fields = {k: v for k, v in asdict(self).items() if k != "restricted"}
+        return hashlib.sha1(repr(sorted(fields.items())).encode()).hexdigest()[:12]
 
 
 class ChannelRules:
@@ -115,6 +126,15 @@ class ChannelRules:
             if rule:
                 return rule
         return Rule()
+
+    @staticmethod
+    def restricted(rules: dict[str, Rule], *names: str) -> bool:
+        """Whether a source is restricted: by its own rule, its parent channel's or its group's.
+
+        Unlike the other settings this one is inherited, so a thread with a
+        rule of its own inside a restricted channel group is still restricted.
+        """
+        return any(rules.get(normalise(name), Rule()).restricted for name in names if name)
 
     @staticmethod
     def matched(rules: dict[str, Rule], *names: str) -> str:

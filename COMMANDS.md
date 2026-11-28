@@ -32,6 +32,18 @@ tells it which one: it reads the recent messages and works it out.
 It only roleplays in the channels it has been set up for. `/rp status` says
 whether the channel you are in is one of them.
 
+### Restricted notes
+
+Some of what the bot knows can be marked **restricted**: material the server
+does not want used everywhere. Restricted notes are only given to the bot in
+the places the server allows, such as age-restricted channels, threads or
+direct messages, depending on how it is set up. Everywhere else the bot does
+not see them at all, and is asked to keep the scene suitable for a general
+audience. `/rp status` says which applies in the channel you are in.
+
+The same goes for `/discuss`: an answer draws on restricted notes only where
+they are allowed. The guide the bot posts never includes them.
+
 ## What it knows
 
 The bot reads the server's description channels and its roleplay, and keeps
@@ -109,6 +121,7 @@ Each of these applies to the channel it is run in.
 | `/rp length <length>` | How long its replies are. `auto` matches the scene; `brief`, `short`, `medium` and `long` fix it. |
 | `/rp pin <character>` | Makes it speak as that one character here, whatever the scene suggests. |
 | `/rp unpin` | Goes back to choosing the speaker from the scene. |
+| `/rp content <lift, enforce, default>` | Restricted notes in this channel or thread. `lift`: they may be used here, whatever kind of channel it is. `enforce`: they are never used here, even in a place that would normally allow them. `default`: follow the server's setting again. |
 
 ### Correcting an answer
 
@@ -145,6 +158,7 @@ outrank the description.
 | `/notes edit <name> <number> <text>` | Rewords a note that is nearly right, for example one in the wrong tense. Your wording replaces the bot's, and the old wording does not come back. |
 | `/notes move <name> <number> <to>` | Moves a note that is really about someone else to their sheet. |
 | `/notes add <name> <text>` | Adds a fact in your own words. |
+| `/notes restrict <name> <numbers> [restricted]` | Marks notes as restricted, so they are only used where the server allows restricted notes. With `restricted: False` it lifts the mark instead. Takes several numbers, like `remove`. |
 | `/notes undo` | Reverses the last remove, move, edit or add. Run it again to step further back, up to 30 steps. Several notes removed at once come back as one step. |
 | `/notes removed <name>` | Lists everything removed from a sheet, newest first, with a number beside each. |
 | `/notes restore <name> <number>` | Puts a note from that list back, and lets the bot file it again. |
@@ -164,6 +178,10 @@ Things to know when using them:
 - **Notes you write outrank the bot's.** Anything added, reworded or moved
   by command is kept under "Owner's notes" at the top of the sheet. The bot
   never rewrites that section.
+- **Restricted notes show their mark.** In `/notes show` a restricted note
+  begins with `(restricted)`. Most are marked by the server's channel rules
+  when the bot learns them; `/notes restrict` is for the ones those miss. A
+  restricted note that is reworded or moved stays restricted.
 - **Player tags are ignored in names.** "Rook (pat)", "Rook | pat" and
   "Rook - pat" are all filed as Rook, because the tag says who is playing,
   not who the character is. Accents and capitals do not matter either. A

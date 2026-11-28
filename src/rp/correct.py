@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from rp import content
 from rp.cast import find_mentions, mention_position, same_name
 from rp.collate import _content_words, clean_fact
 from rp.discuss import Note
@@ -106,15 +107,15 @@ def offered_names(discussion: Discussion, also: list[str] = ()) -> list[str]:
 
 def build_messages(discussion: Discussion, correction: str, offered: list[str]) -> list[dict[str, str]]:
     notes = discussion.notes[:MAX_NOTES]
-    listed = "\n".join(f"{n}. [{note.source}] {note.text}" for n, note in enumerate(notes, 1))
-    content = (
+    listed = "\n".join(f"{n}. [{note.source}] {content.plain(note.text)}" for n, note in enumerate(notes, 1))
+    request = (
         f"Question that was asked: {discussion.question}\n\n"
         f"Answer that was given: {discussion.answer}\n\n"
         f"Notes the answer was built from:\n{listed or '(none: it came from descriptions, not from notes)'}\n\n"
         f"Names a new note may be filed under: {', '.join(offered)}\n\n"
         f"The reader's correction: {correction.strip()}"
     )
-    return [{"role": "system", "content": INSTRUCTIONS}, {"role": "user", "content": content}]
+    return [{"role": "system", "content": INSTRUCTIONS}, {"role": "user", "content": request}]
 
 
 def read_changes(data: dict, discussion: Discussion, offered: list[str]) -> tuple[list[dict], str]:
@@ -136,7 +137,7 @@ def read_changes(data: dict, discussion: Discussion, offered: list[str]) -> tupl
             continue
         note = notes[number - 1]
         new = _sentence(item.get("text", ""))
-        if action == "reword" and (len(_content_words(new)) < 2 or new == note.text):
+        if action == "reword" and (len(_content_words(new)) < 2 or new == content.plain(note.text)):
             continue
         touched.add(number)
         moved_to = None

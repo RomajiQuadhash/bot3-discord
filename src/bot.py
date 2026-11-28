@@ -12,6 +12,7 @@ import discord
 from decouple import Csv, config
 from discord.ext import commands
 
+from rp import content
 from services import host_events, keep_awake
 from services.llama_server import LlamaServer, LlamaServerConfig
 from services.llm import ChatBackend, DeepSeekBackend, GenParams, LlamaCppBackend
@@ -124,6 +125,25 @@ class Bot(commands.Bot):
             getattr(channel, "category_id", None),
         }
         return not (related & self.canon_channel_ids)
+
+    @staticmethod
+    def place_kinds(channel) -> set[str]:
+        """What kind of place a channel is, in the words the content setting uses."""
+        kinds = set()
+        if isinstance(channel, (discord.DMChannel, discord.GroupChannel)):
+            kinds.add("dms")
+        if isinstance(channel, discord.Thread):
+            kinds.add("threads")
+        age_restricted = getattr(channel, "is_nsfw", None)
+        if callable(age_restricted) and age_restricted():
+            kinds.add("age_restricted")
+        return kinds
+
+    def restricted_allowed(self, channel, override: str = "") -> bool:
+        """May notes marked restricted be used in this channel? `override` is the channel's own setting."""
+        return content.allowed_here(
+            self.place_kinds(channel), list(self.settings.content.allow_restricted_in), override
+        )
 
     def world_of(self, channel) -> str:
         """The world a channel or thread belongs to: the name of its channel group.

@@ -73,6 +73,28 @@ class Notes(commands.GroupCog, name="notes"):
         await i.response.send_message("\n".join(lines)[:1900] or "-# Nothing to remove.", ephemeral=True,
                                       allowed_mentions=discord.AllowedMentions.none())
 
+    @app_commands.command(description="Mark notes as restricted, or lift the mark. Restricted notes are used only where allowed.")
+    @app_commands.describe(name="Character, or 'world: Name'",
+                           numbers="Numbers from your last /notes show, e.g. 3 or 3, 5, 8-10",
+                           restricted="True marks them restricted (the default); False lifts the mark")
+    @app_commands.autocomplete(name=_names)
+    async def restrict(self, i: Interaction, name: str, numbers: str, restricted: bool = True) -> None:
+        if await self._denied(i):
+            return
+        try:
+            wanted = notes.parse_numbers(numbers)
+        except ValueError:
+            await i.response.send_message("-# Give the numbers like `3` or `3, 5, 8-10`.", ephemeral=True)
+            return
+        changed, missing = notes.restrict_notes(self.docs, i.user.id, name, wanted, restricted)
+        what = "Marked as restricted" if restricted else "No longer restricted"
+        lines = [f"{what} on **{name}**: {len(changed)}. `/notes undo` reverses it."] if changed else []
+        lines += [f"`{number}` {text}" for number, text in changed]
+        if missing:
+            lines.append("Unchanged: " + ", ".join(map(str, missing)) + ". Either not found, or already as asked.")
+        await i.response.send_message("\n".join(lines)[:1900] or "-# Nothing to change.", ephemeral=True,
+                                      allowed_mentions=discord.AllowedMentions.none())
+
     @app_commands.command(description="Undo your last remove, move, edit or add.")
     async def undo(self, i: Interaction) -> None:
         if await self._denied(i):

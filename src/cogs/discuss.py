@@ -44,7 +44,10 @@ class Discuss(commands.Cog):
         # The model takes a while: tell Discord an answer is coming.
         await i.response.defer(ephemeral=True, thinking=True)
 
-        found = gather(self.docs, question, self.cfg.context_chars, self.bot.world_of(i.channel))
+        # An answer can be shown to the whole channel, so it draws on
+        # restricted notes only where the channel allows them.
+        open_here = self.bot.restricted_allowed(i.channel, self.docs.channel(i.channel_id).content)
+        found = gather(self.docs, question, self.cfg.context_chars, self.bot.world_of(i.channel), open_here)
         messages = build_messages(question, found, self.cfg.max_words)
         sampling = self.bot.settings.sampling
         # Like a roleplay reply, this goes ahead of background note-taking.

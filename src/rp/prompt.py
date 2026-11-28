@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from rp.content import GENERAL_AUDIENCE
 from rp.cast import NARRATOR, same_character, same_name
 from rp.length import LengthPlan
 
@@ -60,6 +61,7 @@ def build_system_prompt(
     scene_world_notes: str = "",
     worlds: list[str] | None = None,
     also_known: dict[str, list[str]] | None = None,
+    general_audience: bool = False,
 ) -> str:
     """Everything that stays the same from turn to turn, so the server can cache it.
 
@@ -112,7 +114,8 @@ def build_system_prompt(
             + (" is played by a person." if len(players) == 1 else " are played by people.")
             + " Never write their speech, actions, thoughts or decisions."
         )
-    parts.append("## How to play\n" + RULES)
+    # Where restricted notes were left out, the writing is held to the same level.
+    parts.append("## How to play\n" + RULES + ("\n" + GENERAL_AUDIENCE if general_audience else ""))
     return "\n\n".join(parts)
 
 

@@ -61,6 +61,9 @@ class ChannelSettings:
     character: str = ""
     length: str = "auto"
     respond: str = "conversational"  # see rp.cast.decide for the modes
+    # Restricted notes here: "" follows the server's setting, "open" always
+    # uses them, "filtered" never does. See rp.content.
+    content: str = ""
 
 
 class DocsStore:

@@ -12,6 +12,7 @@ import logging
 import os
 import shutil
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import discord
@@ -32,6 +33,7 @@ from rp.collate import (
     render_sheet,
 )
 from rp import notes as notes_tools
+from rp.content import RESTRICTED_TEXT
 from rp.docs import DocsStore
 from rp.progress import Progress, summary_line
 from rp.rules import ChannelRules, Rule
@@ -102,6 +104,7 @@ class Collation(commands.Cog):
             # anything a new or edited channel rule says was filed wrongly.
             await self._after_scan_tasks()
             await self.apply_rule_changes()
+            await self.apply_restrictions()
         except Exception:
             self.logger.exception("Collation run failed")
         finally:
@@ -185,7 +188,13 @@ class Collation(commands.Cog):
         return source.name, parent.name if parent else "", group.name if group else ""
 
     def _rule_for(self, rules: dict[str, Rule], source) -> Rule:
-        return ChannelRules.lookup(rules, *self._names_of(source))
+        names = self._names_of(source)
+        rule = ChannelRules.lookup(rules, *names)
+        # "restricted" is inherited from the channel or the channel group even
+        # when the source has a rule of its own.
+        if not rule.restricted and ChannelRules.restricted(rules, *names):
+            rule = replace(rule, restricted=True)
+        return rule
 
     async def _new_messages(
         self, source, kind: str, from_start: bool = False
@@ -355,7 +364,9 @@ class Collation(commands.Cog):
         rules = self.rules.load()
         applied_path = self.docs.root / "state" / "rules-applied.json"
         applied = json.loads(applied_path.read_text(encoding="utf-8")) if applied_path.exists() else {}
-        changed = {n: r for n, r in rules.items() if applied.get(n) != r.fingerprint()}
+        # A rule never seen before counts as changed only if it says more than
+        # "restricted", which is applied separately and needs no re-read.
+        changed = {n: r for n, r in rules.items() if applied.get(n, Rule().fingerprint()) != r.fingerprint()}
         if not changed:
             return "No channel rules have changed."
         async with self._running:
@@ -373,6 +384,8 @@ class Collation(commands.Cog):
                             continue
                         used.add(hit)
                         rule = self._rule_for(changed, source)
+                        if ChannelRules.restricted(rules, *self._names_of(source)):
+                            rule = replace(rule, restricted=True)
                         if rule.skip:
                             continue
                         try:
@@ -470,6 +483,7 @@ class Collation(commands.Cog):
                         continue
                     title, sections = parse_sheet(path.read_text(encoding="utf-8"))
                     sections.pop(CANON_TEXT, None)
+                    sections.pop(RESTRICTED_TEXT, None)
                     sections.pop(CANON_NOTES, None)
                     path.write_text(render_sheet(title, sections), encoding="utf-8")
                 record = {"sources": [], "partial": {}, "read": 0, "notes": 0}
@@ -537,7 +551,7 @@ class Collation(commands.Cog):
                 )
                 if relative in live_files:
                     sections = dict(live)
-                    for section in (CANON_TEXT, CANON_NOTES):
+                    for section in (CANON_TEXT, RESTRICTED_TEXT, CANON_NOTES):
                         sections.pop(section, None)
                         if rebuilt.get(section):
                             sections[section] = rebuilt[section]
@@ -556,7 +570,7 @@ class Collation(commands.Cog):
             emptied = 0
             for path in (root / "characters").glob("*.md"):
                 title, sections = parse_sheet(path.read_text(encoding="utf-8"))
-                if not any(sections.get(s) for s in (OWNER_NOTES, CANON_TEXT, CANON_NOTES, OBSERVED)):
+                if not any(sections.get(s) for s in (OWNER_NOTES, CANON_TEXT, RESTRICTED_TEXT, CANON_NOTES, OBSERVED)):
                     aside.mkdir(parents=True, exist_ok=True)
                     path.rename(aside / path.name)
                     self.collator._report(f"- Set aside the empty sheet **{title}**")
@@ -636,6 +650,23 @@ class Collation(commands.Cog):
             self.logger.info(summary)
             return summary
 
+    async def apply_restrictions(self) -> str:
+        """Bring the restricted marks on filed notes in line with the channel rules. Uses no model."""
+        rules = self.rules.load()
+        gained, lost = self.collator.restriction_changes(rules)
+        if not gained and not lost:
+            return ""
+        async with self._running:
+            self._begin("Updating which notes are restricted")
+            self._backup_sheets()
+            marked, unmarked, moved = self.collator.apply_restrictions(rules)
+        summary = (
+            f"Restricted setting changed on {len(gained) + len(lost)} channel rule(s): marked {marked} notes, "
+            f"unmarked {unmarked}, moved {moved} descriptions."
+        )
+        self.logger.info(summary)
+        return summary
+
     async def _notice(self, text: str) -> None:
         """A small-print line in the status channel, or failing that the first roleplay channel."""
         channel = self.bot.notice_channel()
@@ -659,7 +690,8 @@ class Collation(commands.Cog):
         await i.response.defer(ephemeral=True, thinking=True)
         summary = await self.run()
         rules = await self.apply_rule_changes()
-        await i.followup.send(f"-# {summary} {rules}", ephemeral=True)
+        marks = await self.apply_restrictions()
+        await i.followup.send(f"-# {summary} {rules} {marks}".strip(), ephemeral=True)
 
 
 async def setup(bot: commands.Bot) -> None:

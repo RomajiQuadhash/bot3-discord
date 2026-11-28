@@ -16,6 +16,7 @@ from discord import Interaction, app_commands
 from discord.ext import commands
 
 import sharing
+from rp import content
 from rp.cast import NARRATOR, decide, mention_position
 from rp.docs import DocsStore
 from rp.length import ORDER, plan_length, trim_to_sentence
@@ -35,6 +36,11 @@ RESPOND_CHOICES = [
     app_commands.Choice(name="addressed: only when mentioned, replied to or named", value="addressed"),
     app_commands.Choice(name="always: to every message", value="always"),
     app_commands.Choice(name="off: stay silent here", value="off"),
+]
+CONTENT_CHOICES = [
+    app_commands.Choice(name="lift: restricted notes may be used here", value=content.OPEN),
+    app_commands.Choice(name="enforce: never use restricted notes here", value=content.FILTERED),
+    app_commands.Choice(name="default: follow the server's setting for this kind of channel", value=content.DEFAULT),
 ]
 DISCORD_LIMIT = 2000
 _NAME_HEADER = re.compile(r"\A\*\*(.{1,60}?)\*\*\n")
@@ -183,8 +189,13 @@ class Roleplay(commands.GroupCog, name="rp"):
             await held.enter_async_context(self.bot.llm_lock)
 
             # The likely speaker gets a full sheet; the rest of the cast, a short one.
+            # Notes marked restricted are used only where the server allows
+            # them; elsewhere they are left out before anything is cut to size.
+            open_here = self.bot.restricted_allowed(channel, settings.content)
             cast = {
-                name: self.docs.character_sheet(name, rp.sheet_chars if i == 0 else rp.other_sheet_chars)
+                name: content.visible(self.docs.character_sheet(name), open_here)[
+                    : rp.sheet_chars if i == 0 else rp.other_sheet_chars
+                ]
                 for i, name in enumerate(casting.cast)
             }
             scene_world = self.bot.world_of(channel)
@@ -192,11 +203,12 @@ class Roleplay(commands.GroupCog, name="rp"):
                 cast,
                 casting.players,
                 self.docs.premise(),
-                self.docs.world(rp.world_chars),
+                content.visible(self.docs.world(), open_here)[: rp.world_chars],
                 scene_world,
-                self.docs.world_notes(scene_world, rp.world_chars),
+                content.visible(self.docs.world_notes(scene_world), open_here)[: rp.world_chars],
                 self.docs.world_names(),
                 {name: [old for old, sheet in also.items() if sheet == name] for name in cast},
+                general_audience=not open_here and self.cfg.content.general_audience_elsewhere,
             )
             partner_texts = [m.text for m in history if not m.is_bot]
             # Plan once to see the prompt, ask how much can be written in the
@@ -314,6 +326,17 @@ class Roleplay(commands.GroupCog, name="rp"):
         self.docs.save_channel(i.channel_id, settings)
         await i.response.send_message(f"-# Reply mode set to **{mode.value}**.")
 
+    @app_commands.command(name="content", description="Lift or re-enable the restriction on restricted notes in this channel.")
+    @app_commands.choices(mode=CONTENT_CHOICES)
+    async def content_level(self, i: Interaction, mode: app_commands.Choice[str]) -> None:
+        if await self._denied(i):
+            return
+        settings = self.docs.channel(i.channel_id)
+        settings.content = mode.value
+        self.docs.save_channel(i.channel_id, settings)
+        level = content.explain(self.bot.place_kinds(i.channel), list(self.cfg.content.allow_restricted_in), mode.value)
+        await i.response.send_message(f"-# From now on, {level}.")
+
     @app_commands.command(description="Show the roleplay setup for this channel.")
     async def status(self, i: Interaction) -> None:
         settings = self.docs.channel(i.channel_id)
@@ -321,7 +344,10 @@ class Roleplay(commands.GroupCog, name="rp"):
             text = "This channel is not set up for roleplay."
         else:
             who = f"pinned to **{settings.character}**" if settings.character else "speaker chosen from the scene"
-            text = f"Replies: {settings.respond} | length: {settings.length} | {who}"
+            level = content.explain(
+                self.bot.place_kinds(i.channel), list(self.cfg.content.allow_restricted_in), settings.content
+            )
+            text = f"Replies: {settings.respond} | length: {settings.length} | {who} | {level}"
         await i.response.send_message(f"-# {text}", ephemeral=True)
 
     @app_commands.command(description="List the characters the bot has notes on.")

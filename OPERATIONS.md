@@ -141,8 +141,9 @@ them apart, turn this off with `collate.ignore_name_tags = false`.
 `channel-rules.toml` in the docs folder states conventions the bot cannot
 guess, by channel name: that every character named in a channel is an
 alternate version (`character_prefix`), that a channel is setting lore only
-(`only = "world"`), which world it belongs to (`world`), or that it should
-not be read (`skip = true`). The file explains each setting.
+(`only = "world"`), which world it belongs to (`world`), that what it holds
+is restricted (`restricted = true`, see "Restricted notes" below), or that
+it should not be read (`skip = true`). The file explains each setting.
 
 A rule can be named after a channel, a thread or a whole channel group.
 Capitals, spaces, punctuation and emoji in the name do not matter. If a rule
@@ -151,6 +152,56 @@ later read, so a misspelt name is easy to spot and fix.
 
 No restart is needed. After its next routine read the bot re-reads just the
 channels whose rule changed and refiles their notes.
+
+## Restricted notes
+
+For material that should not be used everywhere. Three things decide it, and
+none of them needs anything specific to your server in the code.
+
+**What is restricted.** A channel rule with `restricted = true` marks
+everything the bot learns from that channel or thread. Named after a channel
+group, the rule makes a whole world restricted:
+
+```toml
+["Name of the channel group"]
+restricted = true
+```
+
+Turning the setting on or off needs no re-read. At its next check the bot
+marks, or unmarks, the notes it already has from those channels, using its
+record of where each note came from, and moves a character's word-for-word
+description into or out of a "Restricted description" section. A note
+learned from both a restricted and an unrestricted place stays unmarked, and
+marks set by hand are left alone. Single notes are marked with
+`/notes restrict`. In the sheets a restricted note starts with
+`(restricted)`.
+
+**Where restricted notes may be used.** `content.allow_restricted_in` in
+`settings.local.toml` lists the kinds of place: `"age_restricted"` (channels
+Discord marks age-restricted, and their threads), `"threads"`, `"dms"`. The
+default is age-restricted channels only. For threads and direct messages
+only:
+
+```toml
+[content]
+allow_restricted_in = ["threads", "dms"]
+```
+
+This needs a restart. The bot does not roleplay in direct messages yet, so
+`"dms"` has no effect for now.
+
+**One channel at a time.** `/rp content` in Discord lifts the restriction
+for a channel or thread, enforces it there, or goes back to the setting
+above. It takes effect at once.
+
+Where restricted notes are left out, the model is also asked to keep the
+scene suitable for a general audience. That is a request to a language
+model, not a guarantee; `content.general_audience_elsewhere = false` turns
+it off.
+
+Notes the bot merged into one when a section grew long lose the record of
+where they came from, so a rule changed later may miss them. `/notes show`
+and `/notes restrict` cover those.
 
 ## Watching a long read
 

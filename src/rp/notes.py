@@ -12,6 +12,7 @@ import re
 import time
 from pathlib import Path
 
+from rp import content
 from rp.cast import same_character, same_name
 from rp.collate import (
     CANON_NOTES,
@@ -61,6 +62,9 @@ def describe(path: Path, limit: int = 3500) -> str:
     description = " ".join(sections.get("Canon description", "").split())
     if description:
         lines.append(f"Description on file: {len(description)} characters, starting \"{description[:120]}...\"")
+    held_back = " ".join(sections.get(content.RESTRICTED_TEXT, "").split())
+    if held_back:
+        lines.append(f"Restricted description on file: {len(held_back)} characters, used only where restricted notes are allowed.")
     number, current = 0, None
     for section, note in numbered(path):
         if section != current:
@@ -232,6 +236,12 @@ def _undo_step(docs: DocsStore, step: dict) -> str:
             _put(path, title, step["section"], step["old"], step["index"])
             _unreject(docs, step["file"], step["old"])
         done = "Restored the earlier wording"
+    elif action == "restrict":
+        for item in step["items"]:
+            index = _take(path, item["section"], item["new"])
+            if index is not None:
+                _put(path, title, item["section"], item["old"], index)
+        done = f"Put the restricted mark back as it was on {len(step['items'])} note(s)"
     else:  # add
         _take(path, OWNER_NOTES, step["text"])
         done = "Took the added note back out"
@@ -262,6 +272,40 @@ def remove_notes(
     if items:
         _remember(docs, {"action": "remove", "file": file, "items": items})
     return removed, missing
+
+
+def restrict_notes(
+    docs: DocsStore, viewer, name: str, numbers: list[int], restricted: bool = True
+) -> tuple[list[tuple[int, str]], list[int]]:
+    """Mark notes as restricted, or lift the mark, by the numbers last shown.
+
+    Returns (changed, numbers not found or already as asked). The numbering
+    the person is looking at stays valid afterwards.
+    """
+    path, title = target_path(docs, name)
+    view = frozen(docs, viewer, name)
+    file = _key(docs, path)
+    changed, missing, items = [], [], []
+    for number in numbers:
+        entry = view[number - 1] if 1 <= number <= len(view) else None
+        new = (content.mark(entry[1]) if restricted else content.plain(entry[1])) if entry else None
+        index = _take(path, entry[0], entry[1]) if entry and new != entry[1] else None
+        if index is None:
+            missing.append(number)
+            continue
+        section, old = entry
+        _put(path, title, section, new, index)
+        _log(docs, "restrict" if restricted else "unrestrict", file=file, note=content.plain(old))
+        changed.append((number, content.plain(old)))
+        items.append({"section": section, "old": old, "new": new})
+        view[number - 1] = (section, new)
+    if items:
+        _remember(docs, {"action": "restrict", "file": file, "items": items})
+        store = docs.root / "state" / "note-views.json"
+        views = _load(store, {})
+        views[f"{viewer}:{file}"] = view
+        store.write_text(json.dumps(views, ensure_ascii=False), encoding="utf-8")
+    return changed, missing
 
 
 def remove_note(docs: DocsStore, name: str, number: int, reason: str = "", viewer="") -> str | None:
@@ -304,7 +348,8 @@ def edit_note(docs: DocsStore, name: str, number: int, text: str, viewer="") -> 
     if not 1 <= number <= len(view):
         return None
     section, old = view[number - 1]
-    text = " ".join(text.split())
+    # A restricted note that is reworded stays restricted.
+    text = content.keep_mark(old, " ".join(text.split()))
     index = _take(path, section, old)
     if index is None:
         return None
@@ -356,7 +401,7 @@ def apply_changes(docs: DocsStore, changes: list[dict], reason: str = "") -> lis
             _log(docs, "remove", file=file, note=old, reason=reason)
             steps.append({"action": "remove", "file": file, "items": [{"section": section, "text": old, "index": index}]})
         else:
-            new = change["new"]
+            new = content.keep_mark(old, change["new"])
             title = path.stem.replace("-", " ").title()
             if section == OWNER_NOTES:
                 _put(path, title, OWNER_NOTES, new, index)

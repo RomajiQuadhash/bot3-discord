@@ -128,6 +128,20 @@ world_notes_limit = 25
 character_notes_limit = 8
 character_observed_limit = 4
 
+[content]
+# Notes can be marked restricted: by a channel rule (restricted = true, on a
+# channel, a thread or a whole channel group), or by hand with /notes restrict.
+# This says where restricted notes may be used. Any of:
+#   "age_restricted"  channels Discord marks as age-restricted, and their threads
+#   "threads"         any thread
+#   "dms"             direct messages
+# Everywhere else they are left out of what the model is given. /rp content
+# lifts or enforces the restriction for a single channel or thread.
+allow_restricted_in = ["age_restricted"]
+# Where restricted notes are left out, also ask the model to keep the scene
+# suitable for a general audience.
+general_audience_elsewhere = true
+
 [discuss]
 # /discuss answers a plain question from the bot's notes, out of character.
 # Who may ask: "everyone", or "moderators" (people with Manage Messages).

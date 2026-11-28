@@ -20,9 +20,11 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from rp import content
 from rp.cast import find_characters, fold, mention_position, same_character, same_name
+from rp.content import RESTRICTED_TEXT
 from rp.docs import DocsStore, alias_key, other_names, read_aliases, slugify
-from rp.rules import Rule
+from rp.rules import Rule, normalise
 from services.llm import ChatBackend, GenParams
 
 logger = logging.getLogger(__name__)
@@ -34,7 +36,7 @@ CANON_NOTES = "Canon notes"
 OBSERVED = "Observed in roleplay"
 # Order matters twice: it is the order in the file, and when a sheet has to be
 # cut to fit a prompt it is cut from the end. The owner's own notes come first.
-SECTION_ORDER = [WORLDS, OWNER_NOTES, CANON_TEXT, CANON_NOTES, OBSERVED]
+SECTION_ORDER = [WORLDS, OWNER_NOTES, CANON_TEXT, RESTRICTED_TEXT, CANON_NOTES, OBSERVED]
 
 EXTRACT_SCHEMA = {
     "type": "object",
@@ -246,7 +248,9 @@ _SPECULATION = re.compile(
 
 
 def _content_words(fact: str) -> set[str]:
-    return _tokens(fact) - _STOPWORDS
+    # The restricted mark is not part of what a note says: two notes that
+    # differ only by it are the same note.
+    return _tokens(content.plain(fact)) - _STOPWORDS
 
 
 def clean_fact(fact: str) -> str:
@@ -514,17 +518,21 @@ class Collator:
         removed = 0
         for path in (self.docs.root / "characters").glob("*.md"):
             title, sections = parse_sheet(path.read_text(encoding="utf-8"))
-            body = sections.get(CANON_TEXT, "")
-            cleaned = body
-            for text in wanted:
-                cleaned = cleaned.replace(text, "")
-            if cleaned != body:
+            changed = False
+            for section in (CANON_TEXT, RESTRICTED_TEXT):
+                body = sections.get(section, "")
+                cleaned = body
+                for text in wanted:
+                    cleaned = cleaned.replace(text, "")
+                if cleaned != body:
+                    changed = True
+                    sections[section] = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+            if changed:
                 removed += 1
-                sections[CANON_TEXT] = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
                 path.write_text(render_sheet(title, sections), encoding="utf-8")
         return removed
 
-    def _add_canon_text(self, name: str, messages: list[SourceMessage]) -> None:
+    def _add_canon_text(self, name: str, messages: list[SourceMessage], section: str = CANON_TEXT) -> None:
         # Keep the description, not whatever else shared its batch: start at the
         # first message that names the character, unless the channel or thread
         # itself is named for them.
@@ -544,10 +552,10 @@ class Collator:
         text = path.read_text(encoding="utf-8") if path.exists() else ""
         title, sections = parse_sheet(text)
         addition = "\n\n".join(m.text.strip() for m in messages)
-        current = sections.get(CANON_TEXT, "")
+        current = sections.get(section, "")
         if addition in current:
             return
-        sections[CANON_TEXT] = (current + "\n\n" + addition).strip()
+        sections[section] = (current + "\n\n" + addition).strip()
         path.write_text(render_sheet(title or name, sections), encoding="utf-8")
 
     @staticmethod
@@ -645,6 +653,12 @@ class Collator:
                 return {key: first[key] + second[key] for key in first}
             logger.warning("Answer for a short message hit the token cap; kept the complete notes")
         data = self._apply_rule(data, messages, rule, tuple(self.docs.character_names()))
+        if rule.restricted:
+            # Everything learned from a restricted source carries the mark, so
+            # it is only used where the server allows restricted notes.
+            for character in data["characters"]:
+                character["facts"] = [content.mark(clean_fact(f)) for f in character["facts"]]
+            data["world"] = [content.mark(clean_fact(f)) for f in data["world"]]
         if reread:
             self.scrub_canon_text(messages)
         section = CANON_NOTES if kind == "canon" else OBSERVED
@@ -656,12 +670,13 @@ class Collator:
             "kind": kind,
             "first": messages[0].id,
             "last": messages[-1].id,
+            "restricted": rule.restricted,
         }
         self.last_world_facts = list(data["world"])
 
         names = [self._resolve_name(c["name"]) for c in data["characters"]]
         if kind == "canon" and len(names) == 1:
-            self._add_canon_text(names[0], messages)
+            self._add_canon_text(names[0], messages, RESTRICTED_TEXT if rule.restricted else CANON_TEXT)
         for name, character in zip(names, data["characters"]):
             path = self.docs.root / "characters" / f"{slugify(name)}.md"
             added["characters"] += await self._add_facts(path, name, section, character["facts"], origin)
@@ -687,6 +702,84 @@ class Collator:
             return
         sections[WORLDS] = "\n".join(f"- {w}" for w in [*known, world])
         path.write_text(render_sheet(title, sections), encoding="utf-8")
+
+    # --- restricted marks on notes already filed -----------------------------
+    def restriction_changes(self, rules: dict[str, Rule]) -> tuple[set[str], set[str]]:
+        """Rule names that have become restricted, and that have stopped being, since last applied."""
+        path = self.log_root / "state" / "restricted-applied.json"
+        before = set(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else set()
+        now = {name for name, rule in rules.items() if rule.restricted}
+        return now - before, before - now
+
+    def apply_restrictions(self, rules: dict[str, Rule]) -> tuple[int, int, int]:
+        """Mark or unmark the notes already on file after a rule's `restricted` setting changes.
+
+        Uses the log of where each note came from, and no model. A note is
+        marked when every place it was learned from is now restricted, and
+        unmarked when a rule that covered it has been lifted and some place
+        it came from is not restricted. Notes no rule change touches are left
+        as they are, so marks a person set by hand survive. The owner's own
+        notes are never changed. Returns (marked, unmarked, descriptions moved).
+        """
+        gained, lost = self.restriction_changes(rules)
+        now = {name for name, rule in rules.items() if rule.restricted}
+        state = self.log_root / "state" / "restricted-applied.json"
+        log = self.log_root / "state" / "provenance.jsonl"
+        if not (gained or lost) or not log.exists():
+            state.write_text(json.dumps(sorted(now)), encoding="utf-8")
+            return 0, 0, 0
+
+        # Each note's origins, as the names a rule could be written under: the
+        # channel or thread it came from, and its world (its channel group).
+        origins: dict[str, list[set[str]]] = {}
+        described_from: dict[str, list[set[str]]] = {}
+        for line in filter(str.strip, log.read_text(encoding="utf-8").splitlines()):
+            entry = json.loads(line)
+            names = {normalise(entry.get("source") or ""), normalise(entry.get("world") or "")} - {""}
+            origins.setdefault(content.plain(entry["fact"]), []).append(names)
+            if entry.get("kind") == "canon":
+                described_from.setdefault(entry["file"], []).append(names)
+
+        def to_mark(where: list[set[str]]) -> bool:
+            return any(n & gained for n in where) and all(n & now for n in where)
+
+        def to_unmark(where: list[set[str]]) -> bool:
+            return any(n & lost for n in where) and not all(n & now for n in where)
+
+        marked = unmarked = moved = 0
+        root = self.docs.root
+        files = [*(root / "characters").glob("*.md"), *(root / "worlds").glob("*.md"), root / "world.md"]
+        for path in (p for p in files if p.exists()):
+            title, sections = parse_sheet(path.read_text(encoding="utf-8"))
+            changed = False
+            for section in (CANON_NOTES, OBSERVED):
+                notes = _bullets(sections.get(section, ""))
+                updated = []
+                for note in notes:
+                    where = origins.get(content.plain(note), [])
+                    if where and to_mark(where) and not content.is_marked(note):
+                        note, marked = content.mark(note), marked + 1
+                    elif where and to_unmark(where) and content.is_marked(note):
+                        note, unmarked = content.plain(note), unmarked + 1
+                    updated.append(note)
+                if updated != notes:
+                    sections[section] = "\n".join(f"- {n}" for n in updated)
+                    changed = True
+            # The word-for-word description goes as a whole, by where the
+            # sheet's canon came from.
+            where = described_from.get(path.relative_to(root).as_posix(), [])
+            for here, there, wanted in ((CANON_TEXT, RESTRICTED_TEXT, to_mark), (RESTRICTED_TEXT, CANON_TEXT, to_unmark)):
+                if where and wanted(where) and sections.get(here):
+                    sections[there] = (sections.get(there, "") + "\n\n" + sections.pop(here)).strip()
+                    moved, changed = moved + 1, True
+            if changed:
+                path.write_text(render_sheet(title, sections), encoding="utf-8")
+        state.write_text(json.dumps(sorted(now)), encoding="utf-8")
+        self._report(
+            f"- Restricted marks brought in line with the channel rules: {marked} notes marked, "
+            f"{unmarked} unmarked, {moved} descriptions moved."
+        )
+        return marked, unmarked, moved
 
     # --- corrections after a channel's rule changes -------------------------
     # Notes already on file carry no record of where they came from, so these

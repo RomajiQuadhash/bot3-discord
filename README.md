@@ -33,6 +33,10 @@ and rebuilt around local roleplay.
 - **Notes you can correct from Discord.** Remove, reword, move or merge what
   it has on file, with undo. Your corrections outrank what it gathered and
   survive a rebuild. See [COMMANDS.md](COMMANDS.md#correcting-its-notes).
+- **Material that is not for every channel.** Notes can be restricted, one at
+  a time or for a whole channel or world, and are then only used where the
+  server allows: age-restricted channels, threads or direct messages. See
+  [OPERATIONS.md](OPERATIONS.md#restricted-notes).
 - **Showing what it has understood.** Ask it a question in plain words and
   it answers out of character from its notes, and says when they do not
   cover something. Tell it what was wrong and it proposes the changes to the
@@ -235,8 +239,9 @@ only = "world"              # setting lore: world notes only, no character sheet
 world = "Minus One"         # file it under this world
 ```
 
-`skip = true` leaves a channel unread. The file is created with a commented
-template the first time the bot runs.
+`skip = true` leaves a channel unread, and `restricted = true` marks what is
+learned there as restricted. The file is created with a commented template
+the first time the bot runs.
 
 When a rule is added or edited, the bot applies it after its next read: it
 re-reads only the channels the rule covers, takes back any text it had

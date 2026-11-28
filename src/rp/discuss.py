@@ -11,7 +11,9 @@ import math
 import re
 from dataclasses import dataclass, field
 
+from rp import content
 from rp.cast import _words, find_characters
+from rp.content import RESTRICTED_TEXT
 from rp.collate import _STOPWORDS, CANON_TEXT, WORLDS, _bullets, parse_sheet
 from rp.docs import DocsStore, slugify
 
@@ -81,38 +83,42 @@ def _world_named(name: str, question: str) -> bool:
     return bool(re.search(rf"(?<![\w+-]){re.escape(name)}(?!\w)", question, re.IGNORECASE))
 
 
-def _file_units(docs: DocsStore, source: str, path) -> list[Note]:
-    """Every note in one file, and each paragraph of its description."""
+def _file_units(docs: DocsStore, source: str, path, open_here: bool) -> list[Note]:
+    """Every note in one file that may be used here, and each paragraph of its description."""
     if not path.exists():
         return []
     file = path.relative_to(docs.root).as_posix()
     units = []
     _, sections = parse_sheet(path.read_text(encoding="utf-8", errors="replace"))
     for section, body in sections.items():
-        if section == WORLDS:
+        if section == WORLDS or (section == RESTRICTED_TEXT and not open_here):
             continue
-        units += [Note(source, file, section, note) for note in _bullets(body)]
-        if section == CANON_TEXT:
+        units += [Note(source, file, section, n) for n in _bullets(body) if open_here or not content.is_marked(n)]
+        if section in (CANON_TEXT, RESTRICTED_TEXT):
             # A description is prose: search it a paragraph at a time.
             prose = "\n".join(line for line in body.splitlines() if not line.startswith("- "))
             units += [Note(source, file, "", " ".join(p.split())[:500]) for p in re.split(r"\n\s*\n", prose) if p.strip()]
     return units
 
 
-def _units(docs: DocsStore) -> list[Note]:
-    """Every note on file."""
+def _units(docs: DocsStore, open_here: bool) -> list[Note]:
+    """Every note on file that may be used here."""
     files = [("the setting", docs.root / "world.md")]
     files += [(f"world {name}", docs.root / "worlds" / f"{slugify(name)}.md") for name in docs.world_names()]
     files += [(name, docs.root / "characters" / f"{slugify(name)}.md") for name in docs.character_names()]
-    return [unit for source, path in files for unit in _file_units(docs, source, path)]
+    return [unit for source, path in files for unit in _file_units(docs, source, path, open_here)]
 
 
-def gather(docs: DocsStore, question: str, limit_chars: int = 6000, scene_world: str = "") -> Found:
+def gather(
+    docs: DocsStore, question: str, limit_chars: int = 6000, scene_world: str = "", open_here: bool = False
+) -> Found:
     """The notes that bear on a question, within a size the model can read quickly.
 
     In order: the premise, the full sheet of each character the question
     names, the notes on each world it names (or the world of the channel it
     was asked in), then single notes from anywhere that share its words.
+    Notes marked restricted are left out unless `open_here` says the place
+    the question was asked allows them.
     """
     parts: list[str] = []
     sources: list[str] = []
@@ -121,7 +127,9 @@ def gather(docs: DocsStore, question: str, limit_chars: int = 6000, scene_world:
 
     def shown_from(source: str, path, body: str) -> None:
         # Only the notes that survived the cut to size were seen by the model.
-        shown.extend(n for n in _file_units(docs, source, path) if n.section and n.text in body)
+        shown.extend(
+            n for n in _file_units(docs, source, path, open_here) if n.section and content.plain(n.text) in body
+        )
 
     def add(heading: str, body: str) -> None:
         nonlocal room
@@ -139,7 +147,7 @@ def gather(docs: DocsStore, question: str, limit_chars: int = 6000, scene_world:
         share = max(int(limit_chars * 0.55) // len(named), 400)
         also = [old for old, sheet in docs.other_names().items() if sheet == name]
         known_as = f"Also goes by: {', '.join(also)}.\n" if also else ""
-        body = _body(docs.character_sheet(name), min(share, max(room, 0)))
+        body = _body(content.visible(docs.character_sheet(name), open_here), min(share, max(room, 0)))
         add(f"Character: {name}", known_as + body)
         sources.append(name)
         shown_from(name, docs.root / "characters" / f"{slugify(name)}.md", body)
@@ -149,7 +157,7 @@ def gather(docs: DocsStore, question: str, limit_chars: int = 6000, scene_world:
         worlds = [scene_world]
     for world in worlds[:2]:
         if room > 300:
-            body = _body(docs.world_notes(world), min(int(limit_chars * 0.2), room))
+            body = _body(content.visible(docs.world_notes(world), open_here), min(int(limit_chars * 0.2), room))
             add(f"World: {world}", body)
             sources.append(f"world {world}")
             shown_from(f"world {world}", docs.root / "worlds" / f"{slugify(world)}.md", body)
@@ -157,7 +165,7 @@ def gather(docs: DocsStore, question: str, limit_chars: int = 6000, scene_world:
     # Single notes from anywhere, ranked by the words they share with the
     # question. A word found in few notes says more than one found in many.
     wanted = _terms(question)
-    units = [(unit, _terms(unit.text)) for unit in _units(docs)]
+    units = [(unit, _terms(unit.text)) for unit in _units(docs, open_here)]
     seen_in: dict[str, int] = {}
     for _, words in units:
         for word in words & wanted:
@@ -173,7 +181,7 @@ def gather(docs: DocsStore, question: str, limit_chars: int = 6000, scene_world:
     )
     lines: list[str] = []
     for _, unit in ranked[:40]:
-        line = f"- [{unit.source}] {unit.text}"
+        line = f"- [{unit.source}] {content.plain(unit.text)}"
         if len(line) + 1 > room - 40:
             break
         if line not in lines:

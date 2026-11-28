@@ -85,6 +85,7 @@ src/
     discuss.py            looking up the notes that bear on a question
     correct.py            turning "that answer is wrong" into changes to those notes
     rules.py              channel-rules.toml
+    content.py            restricted notes: the mark, and where they may be used
     versions.py           the version history and release notes
     progress.py           the progress page for a long read
     status.py             the report /status gives
@@ -125,6 +126,7 @@ of it is ever committed.
 | `state/provenance.jsonl` | Which channel each note came from | `Collator._record_origin` |
 | `state/players.json` | Names of the people who post, for stripping player tags | `Collation._save_players` |
 | `state/rules-applied.json` | The channel rules already applied, to spot changes | `Collation.apply_rule_changes` |
+| `state/restricted-applied.json` | Which rules were restricted when notes were last marked | `Collator.apply_restrictions` |
 | `state/after-scan.json` | Jobs queued to run after the next read | `Collation._after_scan_tasks` |
 | `state/stop-request` | Left by `stop.bat`; the bot removes it and stops | `src/stop.py`, `Bot._watch_for_stop_request` |
 | `state/rebuild/` | A canon rebuild in progress, built aside from the live sheets | `Collation.rebuild_canon` |
@@ -167,8 +169,8 @@ There is no list to add a new file to.
 | Command | File | Function |
 |---|---|---|
 | `/help` | `cogs/help.py` | `Help.show_help`; the text is `SUMMARY`, the link is `help.url` in settings |
-| `/rp respond`, `length`, `pin`, `unpin`, `status`, `characters` | `cogs/roleplay.py` | methods of the same names on `Roleplay` |
-| `/notes show`, `remove`, `undo`, `removed`, `restore`, `move`, `edit`, `add`, `merge`, `duplicates`, `rebuild` | `cogs/notes.py` | methods of the same names on `Notes`; the work is in `rp/notes.py` |
+| `/rp respond`, `length`, `pin`, `unpin`, `status`, `characters`, `content` | `cogs/roleplay.py` | methods of the same names on `Roleplay` (`content_level` for `/rp content`) |
+| `/notes show`, `remove`, `restrict`, `undo`, `removed`, `restore`, `move`, `edit`, `add`, `merge`, `duplicates`, `rebuild` | `cogs/notes.py` | methods of the same names on `Notes`; the work is in `rp/notes.py` |
 | `/collate` | `cogs/collation.py` | `Collation.collate` |
 | `/guide` | `cogs/guide.py` | `Guide.guide` |
 | `/version`, `/add-version` | `cogs/version.py` | `Version.version`, `Version.add_version`; the box for longer notes is `NotesForm`; storage is `rp/versions.py` |
@@ -275,6 +277,25 @@ need adjusting for a new server, and it lives in few places:
 Accents and capitals are folded by `fold`. A hyphenated name is one word
 throughout (`_words`), which is what keeps a prefixed version of a character
 apart from the plain one.
+
+### Restricted notes
+
+A restricted note is an ordinary note whose line begins with `MARK` from
+`rp/content.py`, so the mark travels with the note through every move, merge
+and review without any of that code knowing about it. A description from a
+restricted source lives in the `RESTRICTED_TEXT` section.
+
+| Question | Where |
+|---|---|
+| What gets marked as it is learned | `Collator.ingest`, when the batch's rule is restricted; `Collation._rule_for` works out the rule, inheriting `restricted` from the channel or group |
+| Marking notes already on file when a rule changes | `Collator.apply_restrictions`, from `state/provenance.jsonl`; no model, no re-read |
+| Marking by hand | `restrict_notes` in `rp/notes.py` |
+| Whether a place may use them | `Bot.restricted_allowed`, from `Bot.place_kinds`, the `content.allow_restricted_in` setting and the channel's own setting (`ChannelSettings.content`) |
+| Leaving them out | `visible` in `rp/content.py`. Every path that hands notes to the model or to the public goes through it: `Roleplay._reply`, `gather` in `rp/discuss.py`, `build_guide` in `rp/guide.py` |
+
+A new feature that shows notes to anyone has to pass them through `visible`
+too. Comparisons between notes ignore the mark (`_content_words` in
+`rp/collate.py`), so a note is the same note with or without it.
 
 ### Other entry points
 
