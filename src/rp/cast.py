@@ -119,13 +119,62 @@ def find_characters(names: list[str], text: str, also: dict[str, str] | None = N
     return sorted((position, name) for name, position in first.items())
 
 
+# Verbs too short or irregular for the "ends in -s or -ed" test below.
+_VERBS = {
+    "is", "was", "has", "had", "does", "did", "can", "could", "will", "would", "may", "might", "must",
+    "went", "came", "took", "ran", "sat", "stood", "saw", "felt", "knew", "said", "told", "gave", "got",
+    "made", "left", "kept", "held", "led", "met", "put", "set", "let", "cut", "hit", "rose", "fell",
+    "drew", "threw", "spoke", "woke", "wore", "swore", "began", "found", "heard", "thought", "brought",
+}
+
+
+def narrates(name: str, text: str) -> bool:
+    """Whether a message tells what this character does, as a person writing their own character would.
+
+    "Rook walks to the door.", "*Rook sighs*", "Rook: Not today." and
+    '"Not today," Rook says.' all narrate Rook. "Rook, are you there?",
+    "I ask Rook about the key." and "She waves at Rook." speak to or about
+    him, and do not.
+
+    The test is the name opening a sentence, an action or a dialogue tag and
+    being followed by a verb, and not being called out to (a comma, question
+    mark or the end of the message straight after it).
+    """
+    words = [w for w in re.findall(r"[^\W_]+(?:[-'][^\W_]+)*", name) if w]
+    if not words:
+        return False
+    forms = [re.escape(name.strip())]
+    if len(words) > 1:
+        forms += [re.escape(w) for w in words if len(w) >= 3 and w.lower() not in _TITLES]
+    for match in re.finditer(rf"(?<![\w-])(?:{'|'.join(forms)})(?![\w-])", text, re.IGNORECASE):
+        before, after = text[: match.start()].rstrip(), text[match.end():]
+        if after.startswith(":"):
+            return True  # "Rook: ..." is the person speaking as Rook
+        if not after.strip() or after.lstrip()[:1] in ",?!":
+            continue  # called out to, not narrated
+        # Does the name open something? The start, a new sentence, an action
+        # in asterisks, or the tag after a line of speech.
+        opener = before.rstrip("*_ \t")
+        if opener and opener[-1] not in ".!?\n\"\u201d\u201c\u2019',;:\u2014-(":
+            continue
+        following = re.findall(r"[^\W\d_]+", after[:40])[:2]
+        if following and following[0].lower().endswith("ly") and len(following) > 1:
+            following = following[1:]  # "Rook slowly opens ..."
+        verb = following[0].lower() if following else ""
+        if verb in _VERBS or (len(verb) > 3 and verb.endswith(("s", "ed"))):
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class Casting:
     reply: bool
     lead: str  # who should speak; "" leaves the choice to the model
     cast: list[str]  # characters the bot may voice in this scene, lead first
-    players: list[str]  # names that people are playing here
+    players: list[str]  # names that people are playing here, and characters they are writing
     reason: str
+    # Characters on file that a person in the scene is writing: {character: that person}.
+    written: dict = None  # type: ignore[assignment]
 
 
 def decide(
@@ -150,27 +199,48 @@ def decide(
     also keeps an exchange going when the bot spoke within the last
     `sticky_messages` messages; "always" replies to everything.
     """
-    players = list(dict.fromkeys(m.author for m in history if not m.is_bot))
+    people = list(dict.fromkeys(m.author for m in history if not m.is_bot))
 
     also = also or {}
-
-    def free(name: str) -> bool:
-        # A person posting under one of a character's other names is playing them too.
-        mine = [name, *(old for old, sheet in also.items() if sheet == name)]
-        return not any(same_character(n, p) for n in mine for p in players)
 
     def sheet_name(name: str) -> str:
         """The sheet a name means, when it is one of a character's other names."""
         return next((sheet for old, sheet in also.items() if same_name(old, name)), name)
 
+    names = list(dict.fromkeys([*( [pinned] if pinned else [] ), *known_characters]))
+
+    # A person who writes what a character does is playing that character,
+    # whatever name they post under. Naming a character is not the same as
+    # speaking to them. Characters the bot has already voiced in this scene
+    # stay the bot's: a line such as "Wren looks tired." about one of those
+    # is a remark, not a takeover.
+    voiced = {sheet_name(m.author) for m in history if m.is_bot}
+    written: dict[str, str] = {}
+    for message in history:
+        if message.is_bot:
+            continue
+        for _, name in find_characters(names, message.text, also):
+            if name in voiced or name == pinned or name in written:
+                continue
+            mine = [name, *(old for old, sheet in also.items() if sheet == name)]
+            if any(narrates(n, message.text) for n in mine):
+                written[name] = message.author
+    players = [*people, *written]
+
+    def free(name: str) -> bool:
+        if name in written:
+            return False
+        # A person posting under one of a character's other names is playing them too.
+        mine = [name, *(old for old, sheet in also.items() if sheet == name)]
+        return not any(same_character(n, p) for n in mine for p in people)
+
     def silent(reason: str) -> Casting:
-        return Casting(False, "", [], players, reason)
+        return Casting(False, "", [], players, reason, written)
 
     trigger = next((m for m in reversed(history) if not m.is_bot), None)
     if respond == "off" or trigger is None:
         return silent("replies are off" if respond == "off" else "nothing to answer")
 
-    names = list(dict.fromkeys([*( [pinned] if pinned else [] ), *known_characters]))
     available = [n for n in names if free(n)]
     addressed = find_characters(available, trigger.text, also)
     replied_to = sheet_name(replied_to) if replied_to else ""
@@ -220,4 +290,4 @@ def decide(
     for name in [lead, *(n for _, n in addressed), *earlier_voices, *in_scene]:
         if name and name != NARRATOR and free(name) and not any(same_name(name, c) for c in cast):
             cast.append(name)
-    return Casting(True, lead, cast[:max_cast], players, reason)
+    return Casting(True, lead, cast[:max_cast], players, reason, written)

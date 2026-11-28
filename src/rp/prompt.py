@@ -62,6 +62,7 @@ def build_system_prompt(
     worlds: list[str] | None = None,
     also_known: dict[str, list[str]] | None = None,
     general_audience: bool = False,
+    played: dict[str, str] | None = None,
 ) -> str:
     """Everything that stays the same from turn to turn, so the server can cache it.
 
@@ -114,6 +115,11 @@ def build_system_prompt(
             + (" is played by a person." if len(players) == 1 else " are played by people.")
             + " Never write their speech, actions, thoughts or decisions."
         )
+        # What is on file about a character a person is writing, so that the
+        # others in the scene can know them. It is not a part to play.
+        for name, sheet in (played or {}).items():
+            if sheet.strip():
+                parts.append(f"### {name} (a player's character: for reference only, never yours to voice)\n{_embed(sheet)}")
     # Where restricted notes were left out, the writing is held to the same level.
     parts.append("## How to play\n" + RULES + ("\n" + GENERAL_AUDIENCE if general_audience else ""))
     return "\n\n".join(parts)
