@@ -122,9 +122,10 @@ character_notes_limit = 8
 character_observed_limit = 4
 
 [help]
-# The page /help links to: the operating guide. If you run your own fork,
-# point this at its copy. Leave empty to have /help list the commands only.
-url = "https://github.com/RomajiQuadhash/bot3-discord/blob/official/OPERATIONS.md"
+# The page /help links to: the guide to the commands, written for everyone on
+# the server. If you run your own fork, point this at its copy. Leave empty to
+# have /help list the commands only.
+url = "https://github.com/RomajiQuadhash/bot3-discord/blob/official/COMMANDS.md"
 
 [paths]
 # Where the bot keeps its world/character docs, checkpoint and output file.

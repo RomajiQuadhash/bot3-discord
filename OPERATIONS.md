@@ -1,12 +1,13 @@
 # Operating the bot
 
-Day-to-day instructions: starting, stopping, keeping its notes current and
-correcting them. `/help` in Discord gives a short list of the commands and a
-link to this page.
+For whoever runs the bot on their PC: starting it, stopping it, keeping its
+notes current, and where its files are.
 
-Setup from scratch is in [README.md](README.md). Updating the code, changing
-the model, and where things are in the code and the docs folder are in
-[DEVELOPMENT.md](DEVELOPMENT.md).
+What the bot does in Discord and what every command does is in
+[COMMANDS.md](COMMANDS.md), which is written for everyone on the server and
+is the page `/help` links to. Setup from scratch is in
+[README.md](README.md). Updating the code, changing the model, and where
+things are in the code are in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 Throughout, "the docs folder" means the folder set as `paths.docs_dir` in
 `settings.local.toml`. Everything the bot knows about your server lives there
@@ -53,9 +54,10 @@ the model server is still stopped automatically. The one thing a hard kill
 can interrupt is a file being written at that instant. Sheets are copied to
 `_superseded/` before every bulk change, so that is recoverable.
 
-If the bot is stopped while a queued job (see "Rebuild" below) is running,
-the job carries on the next time the bot finishes a read. A rebuild keeps a
-record of the channels it has finished and does not redo them.
+If the bot is stopped while a queued job (see "Edited or deleted messages"
+below) is running, the job carries on the next time the bot finishes a read.
+A rebuild keeps a record of the channels it has finished and does not redo
+them.
 
 ## Keeping it up to date
 
@@ -77,66 +79,35 @@ The bot only notices **new** messages. If you edit a character's description
 in place, or delete a message, its notes do not change. To bring them in
 line, run **`/notes rebuild`**. After its next routine read the bot re-reads
 all the description channels and regenerates the "Canon description" and
-"Canon notes" sections of every sheet. It posts a line in the roleplay
-channel when it has finished.
+"Canon notes" sections of every sheet. It posts a line in the status channel
+when it has finished.
 
-A rebuild keeps roleplay notes, your own notes and anything you removed (see
-"Correcting its notes"). It overwrites hand edits made *inside* the two canon
+A rebuild keeps roleplay notes, your own notes and anything removed with
+`/notes remove`. It overwrites hand edits made *inside* the two canon
 sections, because those are regenerated from the channels.
 
 ### A new version of the code, or a different model
 
 Both need a restart and are covered in [DEVELOPMENT.md](DEVELOPMENT.md).
+After updating, record the new version with `/add-version` so that
+`/version` reports it.
 
-## Correcting its notes
+## Its notes, on disk
 
 The notes are plain Markdown in the docs folder and you can edit them in any
 editor. But a note deleted by hand can come back the next time its source is
-read or rebuilt. Corrections made through Discord are remembered.
-
-All `/notes` commands answer privately and need the Manage Messages
-permission, or to be the configured owner.
-
-| Command | What it does |
-|---|---|
-| `/notes show <name>` | Lists the notes on a character with a number beside each. Long sheets arrive as an attached file. |
-| `/notes remove <name> <numbers> [reason]` | Deletes one note or several: `3`, or `3, 5, 8-10`. The bot will not file the same statements on that sheet again, even reworded. |
-| `/notes undo` | Reverses the last remove, move, edit or add, and can be repeated to step further back (up to 30 steps). A removal of several notes at once comes back as one step. |
-| `/notes removed <name>` | Lists everything removed from a sheet, newest first, with a number beside each. |
-| `/notes restore <name> <number>` | Puts a note from that list back on the sheet, and lets the bot file it again. |
-| `/notes edit <name> <number> <text>` | Rewords a note that is nearly right, for example one in the wrong tense. Your wording replaces the bot's and is kept under "Owner's notes"; the old wording does not come back. |
-| `/notes move <name> <number> <to>` | Moves a note that is really about someone else. It lands under "Owner's notes" on the other sheet. |
-| `/notes add <name> <text>` | Adds a fact in your own words under "Owner's notes". |
-| `/notes duplicates` | Lists sheets that look like the same character but that the bot did not merge itself, mostly where one name is a shorter form of the other and more than one sheet could fit. Nothing is merged; it is a list for you to judge. |
-| `/notes merge <source> <into>` | Folds a duplicate sheet into the one to keep. The old name means the kept character from then on: new notes under it are filed there, someone addressing the old name in roleplay reaches that character, and the model is told the character also goes by it. Use it too for one character who is known by a different name in one place. |
-| `/notes rebuild` | Re-reads the description channels from scratch (see above). |
-
-For a world's notes instead of a character's, give the name as
-`world: Name`, or `world: general` for notes on the setting as a whole. The
-name box offers both kinds as you type.
-
-Numbers stay put. They are the ones from your last `/notes show` of that
-sheet, and they do not shift when you remove, move or reword a note, so a
-list of numbers written down from one `show` stays right however many
-commands it takes to work through it. A number whose note is already gone is
-reported as not found rather than hitting its neighbour. Running `show`
-again gives a fresh numbering. Each person has their own.
-
-Names are matched without their player tag. "Rook (pat)", "Rook | pat" and
-"Rook - pat" are all filed as Rook, because the tag says who is playing, not
-who the character is. Accents and capitals do not matter either. A hyphen
-inside a word is part of the name, so "Alternate-Rook" stays a separate character.
-On a server where two different characters share a name and the tag is what
-tells them apart, turn this off with `collate.ignore_name_tags = false`.
-
-"Owner's notes" sit at the top of a sheet. The bot never rewrites them, and
-when a sheet has to be shortened to fit a prompt they are the last thing cut.
+read or rebuilt. Corrections made with the `/notes` commands are remembered,
+so prefer those; they are described in [COMMANDS.md](COMMANDS.md).
 
 Two places in the docs folder are worth knowing when checking what changed:
 `tidy-report.md` lists every note the bot itself moved or removed during a
 clean-up, and `_superseded/` holds copies of the sheets from before each bulk
-change, along with sheets set aside by a merge. The files that record your
+change, along with sheets set aside by a merge. The files that record
 corrections are listed in [DEVELOPMENT.md](DEVELOPMENT.md).
+
+Player tags on names ("Rook (pat)") are ignored when filing notes. On a
+server where two different characters share a name and the tag is what tells
+them apart, turn this off with `collate.ignore_name_tags = false`.
 
 ## Rules for particular channels
 
@@ -163,51 +134,20 @@ channels whose rule changed and refiles their notes.
 The estimate covers the read only. Queued jobs that follow it (a rebuild, the
 notes review) are logged as they go but not included.
 
-## Where it speaks
+## Which channels it uses
 
-Per channel, with Manage Messages:
-
-| Command | Effect |
-|---|---|
-| `/rp respond <conversational, addressed, always, off>` | When it replies in this channel |
-| `/rp length <auto, brief, short, medium, long>` | How long its replies are |
-| `/rp pin <character>` / `/rp unpin` | Force one character, or go back to choosing from the scene |
-| `/rp status` | Show this channel's setup |
-
-Which channels count at all is set in `.env` (`RP_CHANNEL_IDS`,
-`EXCLUDED_CHANNEL_IDS`, `LORE_CHANNEL_IDS`, `CANON_CHANNEL_IDS`) and needs a
-restart to change.
-
-## Versions and release notes
-
-| Command | Effect |
-|---|---|
-| `/version` | Shows the current version and its release notes. Anyone can run it; the answer is private. |
-| `/version <number>` | Shows the release notes for that version. The box offers the versions on record as you type. |
-| `/add-version <number> [notes]` | Owner only. Records a version, which becomes the current one, and posts it with its release notes in the status channel. |
-
-A version number is any text up to 40 characters: `1.2`, `2026-11`, `beta 3`.
-A leading "v" does not matter when looking one up.
-
-For release notes of several lines, leave `notes` empty: a box opens to type
-them in, up to 1,800 characters. Notes given on the command line are a single
-line, where a typed `\n` starts a new line.
-
-Running `/add-version` with a number already on record replaces that
-version's notes, with the box showing the old ones to edit. It keeps its
-place in the history, so correcting an old version does not make it the
-current one. A correction is not posted again; only a new version is.
-
-The bot does not work its version out from the code. The current version is
-whichever one was recorded last, so record one after updating.
-
-## Where its status lines go
+Which channels the bot roleplays in, reads, or ignores is set in `.env`
+(`RP_CHANNEL_IDS`, `LORE_CHANNEL_IDS`, `CANON_CHANNEL_IDS`,
+`EXCLUDED_CHANNEL_IDS`) and needs a restart to change. The README explains
+each. How it behaves inside a roleplay channel is set from Discord with the
+`/rp` commands.
 
 Set `STATUS_CHANNEL_ID` in `.env` to a channel kept for the bot. The lines it
 posts on its own (a big read finished, a rebuild finished, a notes review
-finished, a new version recorded) go there, and it never roleplays or learns in that channel. Without
-one, those lines go to the first roleplay channel. The bot needs View Channel
-and Send Messages there; the start-up log says whether it can reach it.
+finished, a new version recorded) go there, and it never roleplays or learns
+in that channel. Without one, those lines go to the first roleplay channel.
+The bot needs View Channel and Send Messages there; the start-up log says
+whether it can reach it.
 
 ## If something looks wrong
 

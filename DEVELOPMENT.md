@@ -1,7 +1,8 @@
 # Working on the bot
 
-For whoever changes the code or the machine it runs on. Day-to-day use is in
-[OPERATIONS.md](OPERATIONS.md); first-time setup is in [README.md](README.md).
+For whoever changes the code or the machine it runs on. Running the bot day
+to day is in [OPERATIONS.md](OPERATIONS.md), what its commands do is in
+[COMMANDS.md](COMMANDS.md), and first-time setup is in [README.md](README.md).
 
 Functions are named here rather than given line numbers, which go stale.
 Search for the name in the file.
@@ -49,7 +50,8 @@ settings.toml             default tuning, safe to commit (see "Settings")
 .env.example              the keys .env needs, with no values
 requirements.txt
 README.md                 setup, and how the bot behaves
-OPERATIONS.md             running it day to day; /help links here
+COMMANDS.md               what the bot does and every command, for the whole server; /help links here
+OPERATIONS.md             running it day to day, for whoever hosts it
 DEVELOPMENT.md            this file
 
 src/
@@ -168,7 +170,7 @@ To add a command:
    the whole channel should see it.
 4. Restart. The new command appears at once, because registration is per
    server.
-5. Add it to `SUMMARY` in `cogs/help.py` and to OPERATIONS.md.
+5. Add it to `SUMMARY` in `cogs/help.py` and to COMMANDS.md.
 
 ### A message arrives, and the bot replies
 

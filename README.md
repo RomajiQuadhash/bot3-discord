@@ -165,13 +165,14 @@ posts when enough has changed to be worth reading.
 
 ## Commands
 
-Day-to-day running (starting, stopping safely, keeping notes current and
-correcting them with `/notes`) is covered in [OPERATIONS.md](OPERATIONS.md),
-which `/help` links to from Discord. Where things are in the code, and how to
-change them, is in [DEVELOPMENT.md](DEVELOPMENT.md).
+[COMMANDS.md](COMMANDS.md) explains every command and how the bot behaves in
+roleplay, for everyone on the server; `/help` links to it from Discord.
+Running the bot day to day (starting, stopping safely, keeping notes current)
+is in [OPERATIONS.md](OPERATIONS.md). Where things are in the code, and how
+to change them, is in [DEVELOPMENT.md](DEVELOPMENT.md).
 
-All commands are under `/rp` and work in the channels listed in `RP_CHANNEL_IDS`.
-Changing settings requires the Manage Messages permission.
+The main ones, in brief. Changing settings requires the Manage Messages
+permission.
 
 | Command | Effect |
 |---|---|

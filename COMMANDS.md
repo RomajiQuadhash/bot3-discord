@@ -1,0 +1,139 @@
+# Using the bot
+
+For everyone on the server: how the bot behaves in roleplay, and what each
+command does. `/help` in Discord gives the short version of this page.
+
+Running the bot itself (starting, stopping, its files) is in
+[OPERATIONS.md](OPERATIONS.md).
+
+## Roleplaying with it
+
+The bot plays the characters of the world that nobody is playing. Nobody
+tells it which one: it reads the recent messages and works it out.
+
+- **To talk to a character, name them.** It answers as whoever was named.
+  Mentioning the bot or replying to one of its messages works too.
+- **It keeps an exchange going.** Once it has answered you, it carries on
+  with you for the next message or two without being named again. Someone
+  else's remark in between does not draw a reply.
+- **It never plays your character.** Any character a person is playing in
+  the scene is off limits, including ones posted through a character proxy.
+- **Out-of-character lines are left alone.** A message starting with `((`,
+  `[[`, `//` or `ooc` gets no reply, unless it mentions the bot.
+- **Each reply starts with the speaker's name in bold**, so you can tell who
+  is talking when it voices more than one character.
+- **A character it has no notes on can still appear.** It improvises from
+  the name, the setting and the scene, and may bring in a minor character or
+  a narrator when the scene calls for one.
+- **Replies take a moment.** It runs on a home computer, not a data centre.
+  Expect anything from a few seconds to about a minute, and longer for the
+  first reply in a scene.
+
+It only roleplays in the channels it has been set up for. `/rp status` says
+whether the channel you are in is one of them.
+
+## What it knows
+
+The bot reads the server's description channels and its roleplay, and keeps
+notes: a sheet for each character and notes on each world. Descriptions count
+for more than anything it picked up from roleplay. Each group of channels is
+treated as its own world, and a character is expected to find other worlds
+unfamiliar unless their notes say otherwise.
+
+It checks for new messages about every half hour. It does not notice a
+message that was edited or deleted afterwards; a moderator can make it read
+the descriptions again with `/notes rebuild`.
+
+If it has something wrong about your character, tell a moderator. They can
+see and correct its notes with the `/notes` commands below. `/rp characters`
+lists who it has notes on.
+
+## Commands for everyone
+
+Every answer is private: only you see it.
+
+| Command | What it does |
+|---|---|
+| `/help` | A short list of the commands, and a link to this page. |
+| `/rp status` | Whether the bot roleplays in this channel, and how it is set up here. |
+| `/rp characters` | The characters it has notes on. |
+| `/version` | The bot's current version and what changed in it. |
+| `/version <number>` | What changed in an earlier version. The box offers the versions on record as you type. |
+
+## Commands for moderators
+
+These need the Manage Messages permission. Their answers are private too.
+
+### How it behaves in a channel
+
+Each of these applies to the channel it is run in.
+
+| Command | What it does |
+|---|---|
+| `/rp respond <mode>` | When it replies. `conversational` (the usual setting): when mentioned, replied to or one of its characters is named, and to keep an exchange going. `addressed`: only when mentioned, replied to or named, every time. `always`: to every message. `off`: never. |
+| `/rp length <length>` | How long its replies are. `auto` matches the scene; `brief`, `short`, `medium` and `long` fix it. |
+| `/rp pin <character>` | Makes it speak as that one character here, whatever the scene suggests. |
+| `/rp unpin` | Goes back to choosing the speaker from the scene. |
+
+### Correcting its notes
+
+| Command | What it does |
+|---|---|
+| `/notes show <name>` | Lists the notes on a character with a number beside each. Long sheets arrive as an attached file. |
+| `/notes remove <name> <numbers> [reason]` | Deletes one note or several: `3`, or `3, 5, 8-10`. The bot will not file the same statements on that sheet again, even reworded. |
+| `/notes edit <name> <number> <text>` | Rewords a note that is nearly right, for example one in the wrong tense. Your wording replaces the bot's, and the old wording does not come back. |
+| `/notes move <name> <number> <to>` | Moves a note that is really about someone else to their sheet. |
+| `/notes add <name> <text>` | Adds a fact in your own words. |
+| `/notes undo` | Reverses the last remove, move, edit or add. Run it again to step further back, up to 30 steps. Several notes removed at once come back as one step. |
+| `/notes removed <name>` | Lists everything removed from a sheet, newest first, with a number beside each. |
+| `/notes restore <name> <number>` | Puts a note from that list back, and lets the bot file it again. |
+| `/notes duplicates` | Lists sheets that look like the same character under two names. Nothing is merged; it is a list to judge. |
+| `/notes merge <source> <into>` | Folds one sheet into another. The old name means the kept character from then on: new notes under it are filed there, and someone addressing the old name in roleplay reaches that character. Use it for duplicates, and for a character who goes by a different name in one place. A merge cannot be undone with `/notes undo`. |
+
+Things to know when using them:
+
+- **A world's notes.** Give the name as `world: Name`, or `world: general`
+  for notes on the setting as a whole. The name box offers both kinds as you
+  type.
+- **Numbers stay put.** They are the ones from your last `/notes show` of
+  that sheet and do not shift when you remove, move or reword a note, so a
+  list of numbers written down from one `show` stays right. A number whose
+  note is already gone is reported as not found. Running `show` again gives
+  a fresh numbering, and each person has their own.
+- **Notes you write outrank the bot's.** Anything added, reworded or moved
+  by command is kept under "Owner's notes" at the top of the sheet. The bot
+  never rewrites that section.
+- **Player tags are ignored in names.** "Rook (pat)", "Rook | pat" and
+  "Rook - pat" are all filed as Rook, because the tag says who is playing,
+  not who the character is. Accents and capitals do not matter either. A
+  hyphen inside a word is part of the name, so "Alternate-Rook" is a
+  different character from Rook.
+
+### Refreshing what it knows
+
+| Command | What it does |
+|---|---|
+| `/collate` | Reads new messages now instead of waiting for the next check. |
+| `/notes rebuild` | Re-reads the description channels from scratch, for when descriptions were edited or deleted. It starts after the bot's next check and can take a long while. Roleplay notes, your own notes and anything you removed are kept. |
+| `/guide` | Posts the bot's digest of its notes now, if a channel has been set for it. |
+
+## Commands for the owner
+
+| Command | What it does |
+|---|---|
+| `/add-version <number> [notes]` | Records a new version, which becomes the current one, and posts it with its release notes in the bot's status channel. |
+| `/shutdown` | Stops the bot safely. Nothing it has read is lost. |
+
+About `/add-version`:
+
+- A version number is any text up to 40 characters: `1.2`, `2026-11`,
+  `beta 3`. A leading "v" does not matter when looking one up.
+- For release notes of several lines, leave `notes` empty: a box opens to
+  type them in, up to 1,800 characters. Notes given on the command line are
+  a single line, where a typed `\n` starts a new line.
+- Using a number already on record replaces that version's notes, with the
+  box showing the old ones to edit. It keeps its place in the history, so
+  correcting an old version does not make it the current one. A correction
+  is not posted again; only a new version is.
+- The bot does not work its version out from the code. The current version
+  is whichever one was recorded last, so record one after each update.
