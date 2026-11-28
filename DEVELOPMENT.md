@@ -85,6 +85,7 @@ src/
   services/
     llm.py                the model backends, and the speed tracker (Pace)
     llama_server.py       starting and stopping llama-server.exe
+    keep_awake.py         asking Windows not to sleep while the bot runs
 
 bench/
   probe_runtime.py        speed of one runtime with one model
@@ -274,6 +275,7 @@ apart from the plain one.
 | Where the bot's own status lines go | `Bot.notice_channel`, `Collation._notice` |
 | The start-up checks and their messages | `Bot._check_access`, `Bot._warm_up` |
 | The model backend, or adding one | `ChatBackend` and its two implementations in `services/llm.py`; chosen in `Bot._start_llm` |
+| Keeping the PC awake | `hold` and `release` in `services/keep_awake.py`; called from `Bot.setup_hook` and `Bot.close` |
 | How llama-server is launched | `LlamaServerConfig.command` in `services/llama_server.py` |
 | Corrections to notes | `rp/notes.py`; each command there records an undo step with `_remember` |
 | Channel rules: the settings and the template | `Rule` and `TEMPLATE` in `rp/rules.py`; applied in `Collator._apply_rule` |

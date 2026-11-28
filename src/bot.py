@@ -12,6 +12,7 @@ import discord
 from decouple import Csv, config
 from discord.ext import commands
 
+from services import keep_awake
 from services.llama_server import LlamaServer, LlamaServerConfig
 from services.llm import ChatBackend, DeepSeekBackend, GenParams, LlamaCppBackend
 from settings import load_settings, resolve_path
@@ -167,6 +168,11 @@ class Bot(commands.Bot):
         logging.getLogger().addHandler(handler)
 
     async def setup_hook(self) -> None:
+        if self.settings.host.keep_awake:
+            if keep_awake.hold():
+                self.logger.info("Keeping the PC from sleeping when idle while the bot runs")
+            elif sys.platform == "win32":
+                self.logger.warning("Windows refused the request to stay awake; the PC may sleep when idle")
         await self._start_llm()
         await self._load_extensions()
 
@@ -340,6 +346,7 @@ class Bot(commands.Bot):
                 self.logger.info(f"Roleplay channel {number} is reachable with the permissions needed")
 
     async def close(self) -> None:
+        keep_awake.release()
         if self.llm:
             await self.llm.aclose()
         if self._llama_server:

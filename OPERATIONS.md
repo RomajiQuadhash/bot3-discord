@@ -37,6 +37,13 @@ Run only one copy. A second copy loads a second model onto the graphics card
 and both become very slow. If in doubt, look for `llama-server.exe` in Task
 Manager before starting.
 
+While it runs, the bot asks Windows not to put the PC to sleep for being
+idle, because a sleeping PC means an offline bot. The start-up log says so.
+No power setting is changed: the screen can still turn off, sleeping the PC
+yourself still works, and the usual sleep timer applies again as soon as the
+bot stops. To let the PC sleep on its timer even with the bot running, set
+`host.keep_awake = false` in `settings.local.toml`.
+
 ## Stop safely
 
 Any of these is safe:
@@ -161,6 +168,7 @@ notes the model is given and how long an answer may be.
 
 | What you see | What to do |
 |---|---|
+| The bot went quiet for a while and Remote Desktop would not connect | The PC had gone to sleep. A connection attempt wakes it, but the first few fail while it resumes. Check that `host.keep_awake` is on and that the start-up log has the line about keeping the PC from sleeping. |
 | A warning at start that the model writes slower than expected | Something else was using the graphics card when the model loaded. Close it and restart the bot; a bad load stays slow until restart. |
 | "The bot is not a member of the server" | It was removed, or `GUILD_ID` is wrong. The log prints an invite link with the right permissions. |
 | "Configuration problem: …" and the bot exits | A channel list in `.env` has something that is not a numeric ID. The message names the setting. |

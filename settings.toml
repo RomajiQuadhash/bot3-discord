@@ -12,6 +12,13 @@ backend = "local"
 # Upper bound on how long one reply may take to generate, in seconds.
 max_seconds = 45
 
+[host]
+# While the bot runs, ask Windows not to put the PC to sleep for being idle.
+# A sleeping PC means an offline bot. This changes no power settings and ends
+# when the bot stops; the screen can still turn off. Set to false to let the
+# PC sleep on its usual timer even with the bot running.
+keep_awake = true
+
 [llama]
 server_exe = "runtime/llama-server.exe"
 model = "models/model.gguf"
