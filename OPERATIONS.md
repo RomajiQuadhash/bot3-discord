@@ -254,16 +254,32 @@ commands stand in for them (`!world`, `!pin`, `!unpin`, `!length`, `!status`,
 the `!`, and leaving it empty turns them off. Nothing typed in a direct
 message can change the content setting: that stays the server's decision.
 
-## Scene breaks
+## Scenes, and stepping out of character
 
-A message that begins with the marker in `rp.scene_break` (`---` unless you
-change it) starts a new scene, in a channel or a direct message. The bot
-reads the recent messages back only as far as that message, so nothing from
-the earlier scene reaches the model. The rest of the message, if there is
-any, opens the new scene. Leave the setting empty to turn this off.
+Three settings under `[rp]` decide what the bot treats as the scene. All
+work in channels and in direct messages, and none affects what the bot
+learns: note-taking reads every message as before.
 
-It does not delete or hide anything in Discord, and it does not affect what
-the bot learns: note-taking reads every message as before.
+**`scene_break`** (`-|-`). A message that begins with it starts a new scene.
+The bot reads the recent messages back only as far as that message, so
+nothing from the earlier scene reaches the model. The rest of the message,
+if there is any, opens the new scene.
+
+**`rp_toggle`** (`---`). A message that begins with it switches the channel
+between roleplay and out-of-character talk. While a channel is out of
+character the bot says nothing there and leaves that talk out of the scene.
+The switch is remembered across restarts, with the channel's other
+settings. If a `---` is posted while the bot is off, the bot does not see
+it and will be out of step: `/rp status` shows which way round it is, and
+one more `---` puts it right.
+
+**`ooc_run`** (3). Messages that mark themselves as out of character (a
+usual marker at the start, or the whole message in brackets) are always
+recognised. Beyond that, this many messages in a row that read as chat are
+taken as out of character without a marker. The test is deliberately
+cautious and looks only at surface signs; `0` turns it off.
+
+Setting either marker to an empty string turns that feature off.
 
 ## Watching a long read
 

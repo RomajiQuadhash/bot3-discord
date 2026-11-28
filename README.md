@@ -183,7 +183,9 @@ behaves like a chat partner that knows the cast:
 - It reads the recent messages and replies when it is mentioned or replied
   to, when one of its characters is named, or when the person it was just
   talking to carries on. A bystander's remark, or a line marked out of
-  character (`((...))`, `//`, `ooc`), does not draw a reply.
+  character (`((...))`, `//`, `ooc`, or wholly in brackets), does not draw a
+  reply. `---` pauses the roleplay for out-of-character talk and resumes it,
+  and `-|-` starts a new scene.
 - It answers as whoever was named, or carries on as the character it was
   already voicing. When the scene does not make that clear, the model is given
   the characters present and chooses for itself, including a minor character

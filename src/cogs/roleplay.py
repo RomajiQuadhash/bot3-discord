@@ -18,8 +18,8 @@ from discord import Interaction, app_commands
 from discord.ext import commands
 
 import sharing
-from rp import content
-from rp.cast import _OOC, NARRATOR, decide, mention_position, same_character, same_name
+from rp import content, ooc
+from rp.cast import NARRATOR, decide, mention_position, same_character, same_name
 from rp.docs import ChannelSettings, DocsStore
 from rp.length import ORDER, plan_length, trim_to_sentence
 from rp.prompt import (
@@ -52,6 +52,13 @@ DM_INTRO = (
 )
 # The typed commands a direct message understands, in place of slash commands.
 DM_COMMANDS = ("help", "world", "pin", "unpin", "length", "status")
+# How a switch between roleplay and out-of-character talk is acknowledged in a
+# channel: a reaction on the message that made it, which adds no noise.
+MODE_REACTIONS = {"rp": "\N{PERFORMING ARTS}", "ooc": "\N{SPEECH BALLOON}"}
+MODE_LINES = {
+    "rp": "Back in character.",
+    "ooc": "Out of character: I will stay quiet until a message begins with {marker} again.",
+}
 DM_REFUSAL = (
     "-# I am not set up to roleplay with you in direct messages. That is decided by the owner of "
     "the server I belong to."
@@ -163,6 +170,12 @@ class Roleplay(commands.GroupCog, name="rp"):
                 f"character and `{prefix}unpin` lets me choose again; `{prefix}length auto, brief, short, medium "
                 f"or long`; `{prefix}status` shows the current setup."
                 + (f" A message that starts with `{marker}` begins a new scene." if marker else "")
+                + (
+                    f" One that starts with `{self.cfg.rp.rp_toggle}` pauses the roleplay for out-of-character talk, "
+                    "and the next one resumes it."
+                    if self.cfg.rp.rp_toggle
+                    else ""
+                )
             )
         if name == "world":
             if not arg:
@@ -203,7 +216,35 @@ class Roleplay(commands.GroupCog, name="rp"):
         who = f"pinned to **{settings.character}**" if settings.character else "speaker chosen from the scene"
         where = f"set in **{settings.world}**" if settings.world else "no world set"
         level = content.explain(self.bot.place_kinds(channel), list(self.cfg.content.allow_restricted_in), settings.content)
-        return f"Length: {settings.length} | {who} | {where} | {level}"
+        mode = "out of character (paused)" if settings.mode == "ooc" else "in character"
+        return f"Length: {settings.length} | {who} | {where} | {mode} | {level}"
+
+    # --- in and out of character ------------------------------------------------
+    async def _switch_mode(self, message: discord.Message) -> tuple[bool, bool]:
+        """Handle the toggle marker and say whether this message should go on to get a reply.
+
+        Returns (carry on, the channel is in character). A message that begins
+        with the marker switches the channel between roleplay and
+        out-of-character talk. Text after a marker that resumes the roleplay
+        is the first line of it. While a channel is out of character, nothing
+        there gets a reply.
+        """
+        channel = message.channel
+        settings = self.docs.channel(channel.id)
+        rest = ooc.after(message.content or "", self.cfg.rp.rp_toggle)
+        if rest is None:
+            return settings.mode != "ooc", settings.mode != "ooc"
+        settings.mode = "rp" if settings.mode == "ooc" else "ooc"
+        self.docs.save_channel(channel.id, settings)
+        if isinstance(channel, discord.DMChannel):
+            line = MODE_LINES[settings.mode].format(marker=self.cfg.rp.rp_toggle)
+            await channel.send(f"-# {line}")
+        else:
+            try:
+                await message.add_reaction(MODE_REACTIONS[settings.mode])
+            except discord.HTTPException:
+                pass  # no permission to react: the switch still happened
+        return settings.mode == "rp" and bool(rest), settings.mode == "rp"
 
     async def _on_direct_message(self, message: discord.Message) -> None:
         channel = message.channel
@@ -221,8 +262,11 @@ class Roleplay(commands.GroupCog, name="rp"):
                 f"-# {self._run_dm_command(channel, *command)}"[:1900], allowed_mentions=discord.AllowedMentions.none()
             )
             return
+        if not message.content:
+            return
+        carry_on, _ = await self._switch_mode(message)
         # Out-of-character asides get no reply, as in a channel.
-        if not message.content or _OOC.match(message.content):
+        if not carry_on or ooc.explicit(message.content):
             return
         if channel.id not in self._dm_greeted:
             self._dm_greeted.add(channel.id)
@@ -253,6 +297,9 @@ class Roleplay(commands.GroupCog, name="rp"):
         if message.author.bot and message.webhook_id is None:
             return
         if not self._in_scope(message.channel):
+            return
+        carry_on, _ = await self._switch_mode(message)
+        if not carry_on or ooc.explicit(message.content or ""):
             return
         channel_id = message.channel.id
         settings = self.docs.channel(channel_id)
@@ -294,37 +341,78 @@ class Roleplay(commands.GroupCog, name="rp"):
         voice = self.docs.voice_of(msg.id) or (header.group(1) if header else "") or NARRATOR
         return voice, text
 
-    async def _scene_history(self, channel: discord.abc.Messageable) -> list[SceneMessage]:
-        history: list[SceneMessage] = []
-        marker = (self.cfg.rp.scene_break or "").strip()
+    async def _scene_history(self, channel: discord.abc.Messageable) -> tuple[list[SceneMessage], bool]:
+        """The scene as the model should see it, and whether the latest message is out of character.
+
+        Read newest first, so reading can stop at the message that began the
+        scene. Left out of the scene: the bot's own notices, typed commands,
+        messages that mark themselves as out of character, stretches where the
+        channel was switched to out-of-character talk, and runs of messages
+        that read as chat.
+        """
+        rp = self.cfg.rp
         private = isinstance(channel, discord.DMChannel)
-        # Newest first, so reading can stop at the message that began the scene.
-        async for msg in channel.history(limit=self.cfg.rp.history_messages):
+        names = [*self.docs.character_names(), *self.docs.other_names()]
+        # The channel's mode now. Walking back, each toggle marker means the
+        # messages before it were in the other mode.
+        mode = self.docs.channel(channel.id).mode
+        latest_ooc: bool | None = None  # set by the newest message from a person
+        kept: list[tuple[SceneMessage, bool]] = []  # (message, reads as chat)
+
+        async for msg in channel.history(limit=rp.history_messages):
             if not msg.content:
                 continue
             if msg.author.id == self.bot.user.id:
                 # The bot's own small-print notices are not part of the scene.
-                if msg.content.startswith("-# "):
+                if msg.content.startswith("-# ") or mode == "ooc":
                     continue
                 voice, text = self._voice_and_text(msg)
                 # Consecutive chunks of one long reply read as a single turn.
-                history.append(SceneMessage(voice, text, True))
-            elif msg.author.bot and msg.webhook_id is None:
+                kept.append((SceneMessage(voice, text, True), False))
                 continue
-            else:
-                if private and self._dm_command(msg.content):
-                    continue  # a typed command is not part of the scene
-                text = msg.clean_content
-                if marker and text.lstrip().startswith(marker):
-                    # A scene break: whatever follows the marker opens the new
-                    # scene, and nothing before this message belongs to it.
-                    opening = text.lstrip()[len(marker):].strip()
-                    if opening:
-                        history.append(SceneMessage(msg.author.display_name, opening, False))
-                    break
-                history.append(SceneMessage(msg.author.display_name, text, False))
-        history.reverse()
-        return history
+            if msg.author.bot and msg.webhook_id is None:
+                continue
+            if private and self._dm_command(msg.content):
+                continue  # a typed command is not part of the scene
+            text = msg.clean_content
+            resumed = ooc.after(text, rp.rp_toggle)
+            if resumed is not None:
+                # This message made the switch. What follows the marker
+                # belongs to the mode it switched to, which is the newer one.
+                if latest_ooc is None:
+                    latest_ooc = mode == "ooc" or not resumed
+                if mode == "rp" and resumed:
+                    kept.append((SceneMessage(msg.author.display_name, resumed, False), False))
+                mode = "ooc" if mode == "rp" else "rp"
+                continue
+            if mode == "ooc" or ooc.explicit(text):
+                if latest_ooc is None:
+                    latest_ooc = True
+                continue
+            opening = ooc.after(text, rp.scene_break)
+            if opening is not None:
+                # A scene break: whatever follows the marker opens the new
+                # scene, and nothing before this message belongs to it.
+                if latest_ooc is None:
+                    latest_ooc = not opening
+                if opening:
+                    kept.append((SceneMessage(msg.author.display_name, opening, False), False))
+                break
+            kept.append((SceneMessage(msg.author.display_name, text, False), ooc.chat_like(msg.content, names)))
+            if latest_ooc is None:
+                latest_ooc = False
+
+        kept.reverse()
+        # Several messages in a row that read as chat are taken as out of
+        # character. The bot's own turns are not in the way of a run: it does
+        # not speak during one.
+        people = [n for n, (m, _) in enumerate(kept) if not m.is_bot]
+        chatting = ooc.in_chat_run([kept[n][1] for n in people], rp.ooc_run)
+        dropped = {n for n, in_run in zip(people, chatting) if in_run}
+        if people and people[-1] in dropped:
+            latest_ooc = True
+        history = [m for n, (m, _) in enumerate(kept) if n not in dropped]
+        return history, bool(latest_ooc)
 
     # --- generating ----------------------------------------------------------
     async def _reply(self, channel: discord.abc.Messageable) -> None:
@@ -332,8 +420,13 @@ class Roleplay(commands.GroupCog, name="rp"):
         private = isinstance(channel, discord.DMChannel)
         rp = self.cfg.rp
         async with contextlib.AsyncExitStack() as held:
-            history = await self._scene_history(channel)
+            history, out_of_character = await self._scene_history(channel)
             mentioned, replied_to = self._trigger.pop(channel.id, (False, ""))
+            if out_of_character:
+                # The latest message is not part of the roleplay, so there is
+                # nothing to answer, however the earlier scene stands.
+                self.logger.info("Staying quiet: out of character")
+                return
             # Names the owner merged into a sheet still reach that character.
             also = self.docs.other_names()
             casting = decide(
@@ -528,7 +621,8 @@ class Roleplay(commands.GroupCog, name="rp"):
             text = f"This channel is not set up for roleplay | {level}"
         else:
             who = f"pinned to **{settings.character}**" if settings.character else "speaker chosen from the scene"
-            text = f"Replies: {settings.respond} | length: {settings.length} | {who} | {level}"
+            mode = "out of character (paused)" if settings.mode == "ooc" else "in character"
+            text = f"Replies: {settings.respond} | length: {settings.length} | {who} | {mode} | {level}"
         await i.response.send_message(f"-# {text}", ephemeral=True)
 
     @app_commands.command(description="List the characters the bot has notes on.")

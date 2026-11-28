@@ -67,6 +67,9 @@ class ChannelSettings:
     # The world a scene is set in, where the channel does not say: only a
     # direct message, which belongs to no channel group. Set with "!world".
     world: str = ""
+    # "rp", or "ooc" while the channel has been switched to out-of-character
+    # talk with the toggle marker. See rp.ooc.
+    mode: str = "rp"
 
 
 class DocsStore:

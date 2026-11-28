@@ -18,17 +18,30 @@ tells it which one: it reads the recent messages and works it out.
   else's remark in between does not draw a reply.
 - **It never plays your character.** Any character a person is playing in
   the scene is off limits, including ones posted through a character proxy.
-- **Out-of-character lines are left alone.** A message starting with `((`,
-  `[[`, `//` or `ooc` gets no reply, unless it mentions the bot.
+- **Out-of-character lines are left alone.** A message gets no reply, and is
+  kept out of the scene, if it starts with `((`, `[[`, `//` or `ooc`, or if
+  the whole message is inside one pair of brackets, `(like this)`.
+- **Pause the roleplay with `---`.** A message that begins with `---` switches
+  the channel to out-of-character talk: the bot says nothing there, whatever
+  is said, until another message begins with `---`. It marks the message
+  with a speech bubble when the roleplay pauses and with theatre masks when
+  it resumes. Text after the `---` that resumes it is the first line back in
+  character. The earlier scene is still there when you return.
+- **Chat is noticed without a marker, sometimes.** Three messages in a row
+  that read as chat (links, mentions, "lol", "brb" and the like, with no
+  action, speech or character name in them) are taken as out of character.
+  This is a guess from surface signs and it is cautious: plain narration
+  never counts, and one or two chat lines are still answered. Use `---` or
+  brackets when you want to be sure.
 - **Each reply starts with the speaker's name in bold**, so you can tell who
   is talking when it voices more than one character.
 - **A character it has no notes on can still appear.** It improvises from
   the name, the setting and the scene, and may bring in a minor character or
   a narrator when the scene calls for one.
-- **Start a new scene with `---`.** A message that begins with `---` tells
+- **Start a new scene with `-|-`.** A message that begins with `-|-` tells
   the bot to disregard everything said before it. Whatever follows on the
   same message opens the new scene. Use it when a scene ends, so the old one
-  does not bleed into the next. (The server's owner can change the marker.)
+  does not bleed into the next. (The server's owner can change both markers.)
 - **Replies take a moment.** It runs on a home computer, not a data centre.
   Expect anything from a few seconds to about a minute, and longer for the
   first reply in a scene.
@@ -43,8 +56,8 @@ privately by sending it a direct message.
 
 - Every message you send is taken as part of the scene, so there is no need
   to name a character each time. Name one to choose who you are talking to.
-- A message starting with `((`, `[[`, `//` or `ooc` is out of character and
-  gets no reply.
+- Out-of-character lines work as on the server: brackets around the whole
+  message, `((`, `//` or `ooc` for one line, and `---` to pause and resume.
 - A direct message belongs to no world. Any character can be there.
 - Nothing you write there is added to the bot's notes, and the text of its
   replies is not kept in its log.
@@ -62,7 +75,7 @@ privately by sending it a direct message.
 
   They are answered in small print and are not part of the scene. Anything
   else that happens to start with `!` is taken as roleplay.
-- `---` starts a new scene here too.
+- `-|-` starts a new scene here too.
 - The bot writes one reply at a time, for everyone, so a busy server makes
   for a slower private scene and the other way round.
 
@@ -112,7 +125,7 @@ Every answer is private: only you see it, until you choose to share it (see
 | `/help` | A short list of the commands, and a link to this page. |
 | `/discuss <question>` | Answers a question about the world or a character from the bot's notes, in plain prose. Not roleplay. Expect to wait up to a minute. |
 | `/reveal` | Posts the last private answer the bot gave you in the channel, for everyone. |
-| `/rp status` | Whether the bot roleplays in this channel, how it is set up here, and whether restricted notes are used here. Works in any channel. |
+| `/rp status` | Whether the bot roleplays in this channel, how it is set up here, whether the roleplay is paused, and whether restricted notes are used here. Works in any channel. |
 | `/rp characters` | The characters it has notes on. |
 | `/version` | The bot's current version and what changed in it. |
 | `/version <number>` | What changed in an earlier version. The box offers the versions on record as you type. |

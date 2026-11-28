@@ -86,6 +86,7 @@ src/
     correct.py            turning "that answer is wrong" into changes to those notes
     rules.py              channel-rules.toml
     content.py            restricted notes: the mark, and where they may be used
+    ooc.py                telling roleplay from out-of-character talk
     versions.py           the version history and release notes
     progress.py           the progress page for a long read
     status.py             the report /status gives
@@ -210,7 +211,10 @@ All in `cogs/roleplay.py` unless marked.
 4. `_reply` reads the scene with `_scene_history` and asks `decide` in
    `rp/cast.py` whether to speak and as whom. That decision uses no model.
    `_scene_history` is also where a scene break (`rp.scene_break`) cuts the
-   scene short, and where typed commands are left out of it.
+   scene short, and where typed commands and out-of-character talk are left
+   out of it. The rules for what is out of character are in `rp/ooc.py`;
+   `Roleplay._switch_mode` handles the marker that pauses and resumes the
+   roleplay, and keeps the channel's mode in its settings.
 5. It takes the model: `Bot.reply_priority()` tells background note-taking
    to give way, and `Bot.llm_lock` makes sure one request runs at a time.
 6. `build_system_prompt` and `build_messages` in `rp/prompt.py` assemble the

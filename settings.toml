@@ -62,7 +62,17 @@ history_messages = 30
 # A message that begins with this starts a new scene: the bot disregards
 # everything said before it. The rest of that message, if any, opens the new
 # scene. Works in channels and in direct messages. Empty turns this off.
-scene_break = "---"
+scene_break = "-|-"
+# A message that begins with this switches the channel between roleplay and
+# out-of-character talk. While a channel is out of character the bot says
+# nothing there and leaves that talk out of the scene; the next message that
+# begins with it switches back. Empty turns this off.
+rp_toggle = "---"
+# Treat this many messages in a row that read as chat (links, mentions, chat
+# shorthand, and no sign of roleplay) as out of character, without anyone
+# having to mark them. 0 turns the guess off; messages that mark themselves
+# as out of character are always recognised.
+ooc_run = 3
 # Seconds to wait after a message before replying, so bursts and proxied
 # (deleted-and-reposted) messages settle first.
 debounce_seconds = 2.0
