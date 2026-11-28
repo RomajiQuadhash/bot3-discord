@@ -184,6 +184,8 @@ Changing settings requires the Manage Messages permission.
 | `/collate` | Read new messages now and update the notes |
 | `/guide` | Post the guide now |
 | `/help` | A short list of the commands, and a link to the operating guide |
+| `/version [number]` | The current version and its release notes, or those of an earlier version |
+| `/add-version <number> [notes]` | Owner only: record a version and its release notes |
 
 ## Reply length and the time budget
 

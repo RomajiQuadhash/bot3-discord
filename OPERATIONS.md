@@ -178,11 +178,34 @@ Which channels count at all is set in `.env` (`RP_CHANNEL_IDS`,
 `EXCLUDED_CHANNEL_IDS`, `LORE_CHANNEL_IDS`, `CANON_CHANNEL_IDS`) and needs a
 restart to change.
 
+## Versions and release notes
+
+| Command | Effect |
+|---|---|
+| `/version` | Shows the current version and its release notes. Anyone can run it; the answer is private. |
+| `/version <number>` | Shows the release notes for that version. The box offers the versions on record as you type. |
+| `/add-version <number> [notes]` | Owner only. Records a version, which becomes the current one, and posts it with its release notes in the status channel. |
+
+A version number is any text up to 40 characters: `1.2`, `2026-11`, `beta 3`.
+A leading "v" does not matter when looking one up.
+
+For release notes of several lines, leave `notes` empty: a box opens to type
+them in, up to 1,800 characters. Notes given on the command line are a single
+line, where a typed `\n` starts a new line.
+
+Running `/add-version` with a number already on record replaces that
+version's notes, with the box showing the old ones to edit. It keeps its
+place in the history, so correcting an old version does not make it the
+current one. A correction is not posted again; only a new version is.
+
+The bot does not work its version out from the code. The current version is
+whichever one was recorded last, so record one after updating.
+
 ## Where its status lines go
 
 Set `STATUS_CHANNEL_ID` in `.env` to a channel kept for the bot. The lines it
 posts on its own (a big read finished, a rebuild finished, a notes review
-finished) go there, and it never roleplays or learns in that channel. Without
+finished, a new version recorded) go there, and it never roleplays or learns in that channel. Without
 one, those lines go to the first roleplay channel. The bot needs View Channel
 and Send Messages there; the start-up log says whether it can reach it.
 

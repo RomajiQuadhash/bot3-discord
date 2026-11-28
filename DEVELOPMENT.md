@@ -18,6 +18,9 @@ git pull
 Then stop the bot and start it again. The second command only matters when
 `requirements.txt` has changed; it is harmless otherwise.
 
+The version that `/version` reports is not taken from the code. After an
+update, record it with `/add-version` in Discord.
+
 ### A different model or graphics settings
 
 Edit `settings.local.toml` (model path, `gpu_layers`, `extra_args`), then
@@ -58,6 +61,7 @@ src/
     notes.py              the /notes commands
     guide.py              posting the digest of notes, and /guide
     help.py               /help
+    version.py            /version and /add-version
     admin.py              /shutdown
   rp/                     the logic, with no Discord in it; this is what gets tested
     cast.py               who speaks: name matching and the casting decision
@@ -67,6 +71,7 @@ src/
     collate.py            turning messages into notes (Collator), and the sheet format
     notes.py              corrections: remove, move, edit, undo, restore, merge
     rules.py              channel-rules.toml
+    versions.py           the version history and release notes
     progress.py           the progress page for a long read
     guide.py              building the guide text and deciding when to post it
   services/
@@ -113,6 +118,7 @@ of it is ever committed.
 | `state/note-views.json` | The numbering each person last saw for each sheet | `rp/notes.py` |
 | `state/aliases.json` | Names merged away, and the sheet each now means | `merge_sheets` |
 | `state/corrections.jsonl` | A dated log of every correction made by command | `rp/notes.py` |
+| `state/versions.json` | Each version's number and release notes, oldest first | `rp/versions.py` |
 
 A sheet is Markdown with a `# Name` heading and `## ` sections. The sections
 and their order are `SECTION_ORDER` in `rp/collate.py`; `parse_sheet` and
@@ -147,6 +153,7 @@ There is no list to add a new file to.
 | `/notes show`, `remove`, `undo`, `removed`, `restore`, `move`, `edit`, `add`, `merge`, `duplicates`, `rebuild` | `cogs/notes.py` | methods of the same names on `Notes`; the work is in `rp/notes.py` |
 | `/collate` | `cogs/collation.py` | `Collation.collate` |
 | `/guide` | `cogs/guide.py` | `Guide.guide` |
+| `/version`, `/add-version` | `cogs/version.py` | `Version.version`, `Version.add_version`; the box for longer notes is `NotesForm`; storage is `rp/versions.py` |
 | `/shutdown` | `cogs/admin.py` | `Admin.shutdown` |
 
 To add a command:

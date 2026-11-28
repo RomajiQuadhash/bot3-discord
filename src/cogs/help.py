@@ -9,6 +9,7 @@ SUMMARY = """\
 {guide}
 **In a roleplay channel** it replies when one of its characters is named, when it is mentioned or replied to, and to keep an exchange going. It never speaks for a character a person is playing.
 `/rp status` shows this channel's setup. `/rp characters` lists who it has notes on.
+`/version` shows the bot's version and what changed in it.
 
 **With the Manage Messages permission**
 `/rp respond`, `/rp length`, `/rp pin`, `/rp unpin`: how it behaves in this channel.
@@ -17,7 +18,7 @@ SUMMARY = """\
 `/collate` reads new messages now. `/notes rebuild` re-reads the descriptions. `/guide` posts the guide.
 
 **Owner only**
-`/shutdown` stops the bot safely."""
+`/add-version` records a new version and its release notes. `/shutdown` stops the bot safely."""
 
 
 class Help(commands.Cog):
