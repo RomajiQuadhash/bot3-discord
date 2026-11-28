@@ -52,7 +52,9 @@ start.bat                 starts the bot in its own window
 stop.bat                  asks the running bot to stop cleanly
 settings.toml             default tuning, safe to commit (see "Settings")
 .env.example              the keys .env needs, with no values
-requirements.txt
+requirements.txt          what the bot needs, pinned
+requirements-dev.txt      what the tests need on top
+pytest.ini
 README.md                 setup, and how the bot behaves
 COMMANDS.md               what the bot does and every command, for the whole server; /help links here
 OPERATIONS.md             running it day to day, for whoever hosts it
@@ -96,6 +98,10 @@ src/
     llama_server.py       starting and stopping llama-server.exe
     keep_awake.py         asking Windows not to sleep while the bot runs
     host_events.py        notice from Windows of the window closing and of sleep and wake
+
+tests/                    the test suite (see "Tests")
+  conftest.py             shared set-up: a temporary docs folder, the committed settings
+  standins.py             stand-ins for Discord and the model
 
 bench/
   probe_runtime.py        speed of one runtime with one model
@@ -346,24 +352,69 @@ too. Comparisons between notes ignore the mark (`_content_words` in
 Two cogs talk to each other only through events: `Collation.run` dispatches
 `docs_updated`, which `Guide.on_docs_updated` listens for.
 
-## Trying a change
+## Tests
 
-The functions in `src/rp` take a `DocsStore` and plain values, so most
-changes can be tried without Discord or the model:
+```
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.venv\Scripts\python.exe -m pytest
+```
 
-1. Make a temporary folder and a `DocsStore` on it.
-2. Write a few made-up sheets with `render_sheet`.
-3. Call the function and print what the sheets hold afterwards.
+Everything runs on made-up names and notes in a temporary folder. No test
+reads a real docs folder or connects to Discord.
 
-For anything that asks the model, subclass `Collator` and replace `_ask`
-with a function returning the answer you want to test against. Importing a
-cog needs `DEV_ID` and `GUILD_ID` set in the environment first; any numbers
-will do. Use made-up names and facts only, never text from the server.
+| File | Covers | Needs |
+|---|---|---|
+| `tests/test_cast.py` | Name matching, narration against address, who the bot plays | nothing |
+| `tests/test_ooc.py` | Out-of-character detection, and what note-taking leaves out | nothing |
+| `tests/test_notes.py` | Corrections: numbering, undo, restore, merge, restricted marks by hand | nothing |
+| `tests/test_content.py` | Restricted notes: by rule, by the model's judgement, where they are used, and that marks survive a rebuild and condensing | a stand-in model |
+| `tests/test_discuss_correct.py` | The note lookup, and the checks on a proposed correction | nothing |
+| `tests/test_roleplay.py` | Replies, scene markers, the starter, direct messages and their typed commands | stand-ins for Discord and the model |
+| `tests/test_commands.py` | `/discuss`, `/correct`, sharing, versions, the status report, `/help` | the same stand-ins |
+| `tests/test_repository.py` | No Discord IDs or private words in tracked files; every command is in COMMANDS.md; links between the guides work | git |
+| `tests/test_model.py` | That the wording of each request still gets usable output from a real model | a running model server |
 
-The `tests/` folder is gitignored, so scripts kept there stay local.
+The first eight take a few seconds and run on every push (see
+`.github/workflows/tests.yml`). `tests/test_model.py` is skipped unless a
+model server answers on the configured port, which it does while the bot is
+running; it takes about a minute and its checks are loose, because a model's
+answers vary. Set `MODEL_URL` to use a different server.
 
-To compare models or runtimes, see "Measuring speed and comparing models"
-in the README.
+`tests/standins.py` holds the stand-ins: channels that keep their messages in
+a list, a model that returns a fixed line and records what it was asked, and
+a slash-command interaction. `tests/conftest.py` loads the committed
+settings only, so a machine's own `settings.local.toml` cannot change a
+result.
+
+To add a test for something that asks the model, subclass `Collator` and
+replace `_ask` or `extract` with a function returning the answer you want to
+test against, as `tests/test_content.py` does.
+
+### The private-word check
+
+`tests/test_repository.py` fails if a tracked file contains a word listed in
+`tests/private_words.local.txt`: one word or phrase per line, such as names
+from the server the bot runs on. The file is ignored by git, so the words
+themselves are never committed, and the check is skipped where the file does
+not exist. Add to it whenever a new name is worth guarding.
+
+### What the tests cannot cover
+
+Only a real server shows whether Discord itself behaves as expected. After a
+change to anything a person sees, try it there:
+
+1. `/help`, then **Show everyone** under it: the copy appears in the channel
+   and the button goes away.
+2. In a roleplay channel, name a character: a reply arrives with the name in
+   bold above it.
+3. `---`: a speech-bubble reaction, and silence until the next `---`, which
+   gets theatre masks.
+4. `/rp start` with an opening: a public "New scene" line, then a reply.
+5. `/notes show` on a sheet, `/notes restrict` on one number, `/notes undo`.
+6. `/discuss` with a question, then `/correct` as a moderator: a proposal
+   with **Apply** and **Cancel**.
+7. A direct message to the bot: the greeting once, then a reply; `!status`.
+8. `/status`, and `/shutdown`: the bot's dot goes grey within a second or two.
 
 ## Keeping the server's data out of git
 
@@ -375,8 +426,9 @@ easily as a file. Before committing:
 - Examples in code, comments and documents use made-up names ("Rook",
   "Alternate-"), never a character, channel, world or person from the server.
 - No channel, server, message or user IDs anywhere outside `.env`.
-- Search the staged change for the server's own names before pushing:
-  `git diff --cached | findstr /i "name1 name2"`.
+- Run the tests before pushing. They fail on a Discord ID in any tracked
+  file, and on any word in your local list of private words (see "The
+  private-word check").
 
 Commits are one idea each, with a message that says why, so the history can
 be read as the path of development and any single change can be reverted.

@@ -1,5 +1,7 @@
 # bot3-discord (local roleplay fork)
 
+[![tests](https://github.com/RomajiQuadhash/bot3-discord/actions/workflows/tests.yml/badge.svg?branch=official)](https://github.com/RomajiQuadhash/bot3-discord/actions/workflows/tests.yml)
+
 A Discord roleplay partner that runs on your own PC. It reads your server's
 world and characters for itself, works out from the scene who should speak,
 and answers within a time budget on a mid-range graphics card. The model runs
@@ -284,7 +286,7 @@ posts when enough has changed to be worth reading.
 |---|---|---|
 | [COMMANDS.md](COMMANDS.md) | Everyone on the server | How the bot behaves in roleplay, and every command. `/help` in Discord links here. |
 | [OPERATIONS.md](OPERATIONS.md) | Whoever runs the bot | Starting, stopping safely, keeping its notes current, troubleshooting |
-| [DEVELOPMENT.md](DEVELOPMENT.md) | Whoever changes it | Where things are in the code and the docs folder, and how to add to them |
+| [DEVELOPMENT.md](DEVELOPMENT.md) | Whoever changes it | Where things are in the code and the docs folder, how to add to them, and the tests |
 
 In brief: `/discuss` answers a plain question from the bot's notes, out of
 character; `/rp` sets how the bot behaves in a channel; `/notes` corrects
