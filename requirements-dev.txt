@@ -1,0 +1,3 @@
+# For running the tests. The bot itself needs only requirements.txt.
+-r requirements.txt
+pytest==9.2.0

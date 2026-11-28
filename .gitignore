@@ -29,7 +29,6 @@ MANIFEST
 *.db
 db/
 .vscode/
-tests/
 .DS_Store
 
 # PyInstaller
@@ -203,3 +202,6 @@ bench/results/
 models/
 *.gguf
 runtime/
+
+# Words to keep out of the repository, checked by the tests on this machine only
+*.local.txt

@@ -218,7 +218,9 @@ def _undo_step(docs: DocsStore, step: dict) -> str:
     title = path.stem.replace("-", " ").title()
     action = step["action"]
     if action == "remove":
-        for item in sorted(step["items"], key=lambda i: i["index"]):
+        # Each position was recorded after the removals before it, so the notes
+        # go back last-removed first.
+        for item in reversed(step["items"]):
             _put(path, title, item["section"], item["text"], item["index"])
             _unreject(docs, step["file"], item["text"])
         done = f"Put back {len(step['items'])} removed note(s)"
