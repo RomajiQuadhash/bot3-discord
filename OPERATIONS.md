@@ -248,8 +248,22 @@ and restart. The bot then answers people who message it directly.
 - **Cost:** the bot writes one reply at a time. Private scenes queue with
   the server's.
 
-There are no commands in a direct message, so a private scene always uses
-the automatic reply length and chooses its speaker from the scene.
+Slash commands exist only on the server. In a direct message a few typed
+commands stand in for them (`!world`, `!pin`, `!unpin`, `!length`, `!status`,
+`!help`), each affecting that private scene only. `dm.command_prefix` changes
+the `!`, and leaving it empty turns them off. Nothing typed in a direct
+message can change the content setting: that stays the server's decision.
+
+## Scene breaks
+
+A message that begins with the marker in `rp.scene_break` (`---` unless you
+change it) starts a new scene, in a channel or a direct message. The bot
+reads the recent messages back only as far as that message, so nothing from
+the earlier scene reaches the model. The rest of the message, if there is
+any, opens the new scene. Leave the setting empty to turn this off.
+
+It does not delete or hide anything in Discord, and it does not affect what
+the bot learns: note-taking reads every message as before.
 
 ## Watching a long read
 

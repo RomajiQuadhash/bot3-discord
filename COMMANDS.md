@@ -25,6 +25,10 @@ tells it which one: it reads the recent messages and works it out.
 - **A character it has no notes on can still appear.** It improvises from
   the name, the setting and the scene, and may bring in a minor character or
   a narrator when the scene calls for one.
+- **Start a new scene with `---`.** A message that begins with `---` tells
+  the bot to disregard everything said before it. Whatever follows on the
+  same message opens the new scene. Use it when a scene ends, so the old one
+  does not bleed into the next. (The server's owner can change the marker.)
 - **Replies take a moment.** It runs on a home computer, not a data centre.
   Expect anything from a few seconds to about a minute, and longer for the
   first reply in a scene.
@@ -44,7 +48,21 @@ privately by sending it a direct message.
 - A direct message belongs to no world. Any character can be there.
 - Nothing you write there is added to the bot's notes, and the text of its
   replies is not kept in its log.
-- Commands do not work in direct messages; use them on the server.
+- Slash commands do not work in direct messages. A few typed ones stand in
+  for them; send one as a message of its own:
+
+  | Type | What it does |
+  |---|---|
+  | `!help` | Lists these. |
+  | `!world <name>` | Sets the world this private scene is in, so the bot uses that world's notes. `!world` alone lists the worlds, and `!world none` clears it. |
+  | `!pin <character>` | Makes the bot speak as that one character. |
+  | `!unpin` | Lets it choose the speaker from the scene again. |
+  | `!length <auto, brief, short, medium, long>` | How long its replies are. |
+  | `!status` | Shows the setup of this private scene. |
+
+  They are answered in small print and are not part of the scene. Anything
+  else that happens to start with `!` is taken as roleplay.
+- `---` starts a new scene here too.
 - The bot writes one reply at a time, for everyone, so a busy server makes
   for a slower private scene and the other way round.
 

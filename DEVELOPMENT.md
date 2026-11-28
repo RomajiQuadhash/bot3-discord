@@ -209,6 +209,8 @@ All in `cogs/roleplay.py` unless marked.
    reply, then calls `_reply`.
 4. `_reply` reads the scene with `_scene_history` and asks `decide` in
    `rp/cast.py` whether to speak and as whom. That decision uses no model.
+   `_scene_history` is also where a scene break (`rp.scene_break`) cuts the
+   scene short, and where typed commands are left out of it.
 5. It takes the model: `Bot.reply_priority()` tells background note-taking
    to give way, and `Bot.llm_lock` makes sure one request runs at a time.
 6. `build_system_prompt` and `build_messages` in `rp/prompt.py` assemble the
@@ -235,7 +237,10 @@ it to `_on_direct_message`, which checks `dm.enabled` and who is writing
 (`_dm_partner_ok`), greets a new chat once, and schedules the reply. From
 there only two things differ, both in `_reply`: `_settings_for` treats every
 line as addressed to the bot, and the output file gets a placeholder instead
-of the reply's text. Nothing reads direct messages into the notes, because
+of the reply's text. The typed commands are `DM_COMMANDS`: `_dm_command`
+recognises one and `_run_dm_command` carries it out, saving to the same
+per-channel settings the slash commands use. To add one, add its name to the
+tuple and a branch to `_run_dm_command`. Nothing reads direct messages into the notes, because
 note-taking only ever lists the server's channels.
 
 To change **how it writes**, edit `RULES` in `rp/prompt.py`. To change

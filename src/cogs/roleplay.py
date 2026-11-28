@@ -19,7 +19,7 @@ from discord.ext import commands
 
 import sharing
 from rp import content
-from rp.cast import _OOC, NARRATOR, decide, mention_position
+from rp.cast import _OOC, NARRATOR, decide, mention_position, same_character, same_name
 from rp.docs import ChannelSettings, DocsStore
 from rp.length import ORDER, plan_length, trim_to_sentence
 from rp.prompt import (
@@ -50,6 +50,8 @@ DM_INTRO = (
     "scene. Nothing said here is added to my notes or kept in my log of replies. A message that "
     "starts with (( or // is out of character, and I leave it alone."
 )
+# The typed commands a direct message understands, in place of slash commands.
+DM_COMMANDS = ("help", "world", "pin", "unpin", "length", "status")
 DM_REFUSAL = (
     "-# I am not set up to roleplay with you in direct messages. That is decided by the owner of "
     "the server I belong to."
@@ -136,6 +138,73 @@ class Roleplay(commands.GroupCog, name="rp"):
         self._dm_checked[user.id] = (member, time.time())
         return member
 
+    def _dm_command(self, text: str) -> tuple[str, str] | None:
+        """A typed command in a direct message as (name, the rest), or None for ordinary text.
+
+        Only the known command names count, so a line of roleplay that happens
+        to start with the prefix is still roleplay.
+        """
+        prefix = self.cfg.dm.command_prefix
+        if not prefix or not text.startswith(prefix):
+            return None
+        word, _, rest = text[len(prefix):].strip().partition(" ")
+        return (word.lower(), rest.strip()) if word.lower() in DM_COMMANDS else None
+
+    def _run_dm_command(self, channel, name: str, arg: str) -> str:
+        """Carry out a typed command and say what was done."""
+        prefix = self.cfg.dm.command_prefix
+        settings = self.docs.channel(channel.id)
+        worlds = self.docs.world_names()
+        if name == "help":
+            marker = self.cfg.rp.scene_break
+            return (
+                f"Commands here: `{prefix}world <name>` sets the world this scene is in (`{prefix}world none` "
+                f"clears it, `{prefix}world` lists them); `{prefix}pin <character>` makes me speak as one "
+                f"character and `{prefix}unpin` lets me choose again; `{prefix}length auto, brief, short, medium "
+                f"or long`; `{prefix}status` shows the current setup."
+                + (f" A message that starts with `{marker}` begins a new scene." if marker else "")
+            )
+        if name == "world":
+            if not arg:
+                here = f"This scene is set in **{settings.world}**." if settings.world else "This scene is not set in any world."
+                known = f" Worlds: {', '.join(worlds)}." if worlds else " No worlds are on file."
+                return here + known
+            if arg.lower() in ("none", "clear", "off"):
+                settings.world = ""
+                self.docs.save_channel(channel.id, settings)
+                return "This scene is no longer set in any world."
+            exact = [w for w in worlds if w.lower() == arg.lower()]
+            close = exact or [w for w in worlds if w.lower().startswith(arg.lower())]
+            if len(close) != 1:
+                return f"I do not have a world called \"{arg[:60]}\". Worlds: {', '.join(worlds) or 'none on file'}."
+            settings.world = close[0]
+            self.docs.save_channel(channel.id, settings)
+            return f"This scene is now set in **{close[0]}**."
+        if name == "pin":
+            if not arg:
+                return f"Say who: `{prefix}pin <character>`."
+            names = self.docs.character_names()
+            loose = [n for n in names if same_character(n, arg)]
+            known = next((n for n in names if same_name(n, arg)), None) or (loose[0] if len(loose) == 1 else None)
+            settings.character = known or arg[:80]
+            self.docs.save_channel(channel.id, settings)
+            return f"Pinned to **{settings.character}** here." + ("" if known else " No sheet on file, so I will improvise.")
+        if name == "unpin":
+            settings.character = ""
+            self.docs.save_channel(channel.id, settings)
+            return "No pinned character. I will work out who should speak."
+        if name == "length":
+            if arg.lower() not in ("auto", *ORDER):
+                return f"Choose one of: auto, {', '.join(ORDER)}."
+            settings.length = arg.lower()
+            self.docs.save_channel(channel.id, settings)
+            return f"Reply length set to **{settings.length}**."
+        # status
+        who = f"pinned to **{settings.character}**" if settings.character else "speaker chosen from the scene"
+        where = f"set in **{settings.world}**" if settings.world else "no world set"
+        level = content.explain(self.bot.place_kinds(channel), list(self.cfg.content.allow_restricted_in), settings.content)
+        return f"Length: {settings.length} | {who} | {where} | {level}"
+
     async def _on_direct_message(self, message: discord.Message) -> None:
         channel = message.channel
         if not isinstance(channel, discord.DMChannel) or message.author.bot or not self.cfg.dm.enabled:
@@ -144,6 +213,13 @@ class Roleplay(commands.GroupCog, name="rp"):
             if message.author.id not in self._dm_refused:
                 self._dm_refused.add(message.author.id)
                 await channel.send(DM_REFUSAL)
+            return
+        command = self._dm_command(message.content or "")
+        if command:
+            # Answered in small print, which keeps it out of the scene.
+            await channel.send(
+                f"-# {self._run_dm_command(channel, *command)}"[:1900], allowed_mentions=discord.AllowedMentions.none()
+            )
             return
         # Out-of-character asides get no reply, as in a channel.
         if not message.content or _OOC.match(message.content):
@@ -157,7 +233,8 @@ class Roleplay(commands.GroupCog, name="rp"):
                     spoken_before = True
                     break
             if not spoken_before:
-                await channel.send(DM_INTRO)
+                prefix = self.cfg.dm.command_prefix
+                await channel.send(DM_INTRO + (f" `{prefix}help` lists a few commands." if prefix else ""))
         waiting = self._waiting.pop(channel.id, None)
         if waiting and not waiting.done():
             waiting.cancel()
@@ -219,6 +296,9 @@ class Roleplay(commands.GroupCog, name="rp"):
 
     async def _scene_history(self, channel: discord.abc.Messageable) -> list[SceneMessage]:
         history: list[SceneMessage] = []
+        marker = (self.cfg.rp.scene_break or "").strip()
+        private = isinstance(channel, discord.DMChannel)
+        # Newest first, so reading can stop at the message that began the scene.
         async for msg in channel.history(limit=self.cfg.rp.history_messages):
             if not msg.content:
                 continue
@@ -232,7 +312,17 @@ class Roleplay(commands.GroupCog, name="rp"):
             elif msg.author.bot and msg.webhook_id is None:
                 continue
             else:
-                history.append(SceneMessage(msg.author.display_name, msg.clean_content, False))
+                if private and self._dm_command(msg.content):
+                    continue  # a typed command is not part of the scene
+                text = msg.clean_content
+                if marker and text.lstrip().startswith(marker):
+                    # A scene break: whatever follows the marker opens the new
+                    # scene, and nothing before this message belongs to it.
+                    opening = text.lstrip()[len(marker):].strip()
+                    if opening:
+                        history.append(SceneMessage(msg.author.display_name, opening, False))
+                    break
+                history.append(SceneMessage(msg.author.display_name, text, False))
         history.reverse()
         return history
 
@@ -279,7 +369,11 @@ class Roleplay(commands.GroupCog, name="rp"):
                 ]
                 for i, name in enumerate(casting.cast)
             }
-            scene_world = self.bot.world_of(channel)
+            # A channel's world is its channel group. A direct message has
+            # none, unless the person set one for the scene.
+            scene_world = self.bot.world_of(channel) or (
+                settings.world if private and settings.world in self.docs.world_names() else ""
+            )
             system = build_system_prompt(
                 cast,
                 casting.players,

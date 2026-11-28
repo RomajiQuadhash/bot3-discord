@@ -59,6 +59,10 @@ repeat_penalty = 1.08
 [rp]
 # How many recent channel messages make up the scene the model sees.
 history_messages = 30
+# A message that begins with this starts a new scene: the bot disregards
+# everything said before it. The rest of that message, if any, opens the new
+# scene. Works in channels and in direct messages. Empty turns this off.
+scene_break = "---"
 # Seconds to wait after a message before replying, so bursts and proxied
 # (deleted-and-reposted) messages settle first.
 debounce_seconds = 2.0
@@ -135,6 +139,11 @@ character_observed_limit = 4
 # is never read into the notes, and the text of its replies is not written to
 # the output file. Slash commands are not available there.
 enabled = false
+# Slash commands cannot be used in a direct message, so a few typed ones stand
+# in for them there: a message that begins with this and a command's name, such
+# as "!world Name", "!pin Name", "!unpin", "!length short", "!status", "!help".
+# Empty turns them off.
+command_prefix = "!"
 
 [content]
 # Notes can be marked restricted: by a channel rule (restricted = true, on a

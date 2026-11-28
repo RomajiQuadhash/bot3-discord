@@ -64,6 +64,9 @@ class ChannelSettings:
     # Restricted notes here: "" follows the server's setting, "open" always
     # uses them, "filtered" never does. See rp.content.
     content: str = ""
+    # The world a scene is set in, where the channel does not say: only a
+    # direct message, which belongs to no channel group. Set with "!world".
+    world: str = ""
 
 
 class DocsStore:
