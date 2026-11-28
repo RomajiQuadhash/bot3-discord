@@ -150,6 +150,11 @@ alternate version (`character_prefix`), that a channel is setting lore only
 (`only = "world"`), which world it belongs to (`world`), or that it should
 not be read (`skip = true`). The file explains each setting.
 
+A rule can be named after a channel, a thread or a whole channel group.
+Capitals, spaces, punctuation and emoji in the name do not matter. If a rule
+matches nothing the bot reads, it says so in the log and tries again at each
+later read, so a misspelt name is easy to spot and fix.
+
 No restart is needed. After its next routine read the bot re-reads just the
 channels whose rule changed and refiles their notes.
 
@@ -176,6 +181,14 @@ Per channel, with Manage Messages:
 Which channels count at all is set in `.env` (`RP_CHANNEL_IDS`,
 `EXCLUDED_CHANNEL_IDS`, `LORE_CHANNEL_IDS`, `CANON_CHANNEL_IDS`) and needs a
 restart to change.
+
+## Where its status lines go
+
+Set `STATUS_CHANNEL_ID` in `.env` to a channel kept for the bot. The lines it
+posts on its own (a big read finished, a rebuild finished, a notes review
+finished) go there, and it never roleplays or learns in that channel. Without
+one, those lines go to the first roleplay channel. The bot needs View Channel
+and Send Messages there; the start-up log says whether it can reach it.
 
 ## If something looks wrong
 

@@ -102,13 +102,7 @@ class Collation(commands.Cog):
         # a handful of new messages says nothing.
         if not self.cfg.announce_catch_up or self.last_totals.get("messages", 0) < self.cfg.announce_min_messages:
             return
-        bot = self.bot
-        # With a list of roleplay channels, use the first; with "all" there is
-        # no obvious place, so fall back to the guide channel if one is set.
-        channel_id = min(bot.rp_channel_ids) if bot.rp_channel_ids else config(
-            "GUIDE_CHANNEL_ID", default=0, cast=lambda v: int(v) if v else 0
-        )
-        channel = bot.get_channel(channel_id) if channel_id else None
+        channel = self.bot.notice_channel()
         if channel is None:
             self.logger.info("Catch-up finished; no channel to announce it in")
             return
@@ -618,8 +612,8 @@ class Collation(commands.Cog):
             return summary
 
     async def _notice(self, text: str) -> None:
-        """A small-print line in the first roleplay channel, when there is one."""
-        channel = self.bot.get_channel(min(self.bot.rp_channel_ids)) if self.bot.rp_channel_ids else None
+        """A small-print line in the status channel, or failing that the first roleplay channel."""
+        channel = self.bot.notice_channel()
         if channel is not None:
             await channel.send(f"-# {text}"[:1900], allowed_mentions=discord.AllowedMentions.none())
 

@@ -34,6 +34,11 @@ class Bot(commands.Bot):
         self.rp_channel_ids = set() if self.rp_everywhere else self._id_set("RP_CHANNEL_IDS")
         # Channels, threads or whole categories the bot never speaks in or reads.
         self.excluded_ids = self._id_set("EXCLUDED_CHANNEL_IDS")
+        # Where the bot posts its own status lines. It never roleplays or
+        # learns there, so it counts as excluded.
+        status = self._id_set("STATUS_CHANNEL_ID")
+        self.status_channel_id = min(status) if status else 0
+        self.excluded_ids |= status
         self.canon_channel_ids = self._id_set("CANON_CHANNEL_IDS")
         # Extra channels to learn from without speaking in them; "all" works here too.
         lore_setting = config("LORE_CHANNEL_IDS", default="").strip()
@@ -85,6 +90,16 @@ class Bot(commands.Bot):
             if not self._replies_pending:
                 self.reply_wanted.clear()
                 self.replies_idle.set()
+
+    def notice_channel(self):
+        """Where status lines go: the status channel if set, else the first
+        listed roleplay channel, else the guide channel, else nowhere."""
+        guide = config("GUIDE_CHANNEL_ID", default=0, cast=lambda v: int(v) if v else 0)
+        for channel_id in (self.status_channel_id, min(self.rp_channel_ids, default=0), guide):
+            channel = self.get_channel(channel_id) if channel_id else None
+            if channel is not None:
+                return channel
+        return None
 
     def is_excluded(self, channel) -> bool:
         """True for an excluded channel or thread, or anything inside an excluded one."""
@@ -281,6 +296,18 @@ class Bot(commands.Bot):
                 f"server(s)). Check the ID, or invite the bot with this link: {invite}"
             )
             return
+        if self.status_channel_id:
+            status = guild.get_channel(self.status_channel_id)
+            granted = status.permissions_for(guild.me) if status else None
+            if status is None:
+                self.logger.error(
+                    "The status channel is not visible: wrong ID in STATUS_CHANNEL_ID, or the bot "
+                    "lacks View Channel there. Status lines will go to the roleplay channel instead."
+                )
+            elif not granted.send_messages:
+                self.logger.error("The bot can see the status channel but cannot send messages in it.")
+            else:
+                self.logger.info("Status channel is reachable; status lines will be posted there")
         if self.rp_everywhere:
             channels = [c for c in guild.text_channels if self.is_rp_channel(c)]
             usable = [
