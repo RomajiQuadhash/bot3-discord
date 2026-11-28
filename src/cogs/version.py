@@ -7,6 +7,7 @@ import discord
 from discord import Interaction, app_commands
 from discord.ext import commands
 
+import sharing
 from rp import versions
 from rp.docs import DocsStore
 from settings import resolve_path
@@ -76,6 +77,8 @@ class Version(commands.Cog):
         history = versions.history(self.docs)
         if entry:
             text = versions.describe(entry, current=entry == history[-1])
+            await sharing.send_private(self.bot, i, text[:2000], "/version")
+            return
         elif not history:
             text = "-# No version has been recorded yet."
         else:

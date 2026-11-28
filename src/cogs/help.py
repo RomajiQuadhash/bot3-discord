@@ -4,12 +4,15 @@ from __future__ import annotations
 from discord import Interaction, app_commands
 from discord.ext import commands
 
+import sharing
+
 SUMMARY = """\
 **Using this bot**
 {guide}
 **In a roleplay channel** it replies when one of its characters is named, when it is mentioned or replied to, and to keep an exchange going. It never speaks for a character a person is playing.
 `/rp status` shows this channel's setup. `/rp characters` lists who it has notes on.
 `/version` shows the bot's version and what changed in it.
+Answers are private. **Show everyone** under an answer, or `/reveal` for the last one, posts it in the channel.
 
 **With the Manage Messages permission**
 `/rp respond`, `/rp length`, `/rp pin`, `/rp unpin`: how it behaves in this channel.
@@ -30,7 +33,7 @@ class Help(commands.Cog):
         url = getattr(getattr(self.bot.settings, "help", None), "url", "")
         # Angle brackets keep Discord from adding a large preview under the link.
         guide = f"The full guide, with every command explained: <{url}>\n" if url else ""
-        await i.response.send_message(SUMMARY.format(guide=guide), ephemeral=True)
+        await sharing.send_private(self.bot, i, SUMMARY.format(guide=guide), "/help")
 
 
 async def setup(bot: commands.Bot) -> None:

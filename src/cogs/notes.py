@@ -13,6 +13,7 @@ import discord
 from discord import Interaction, app_commands
 from discord.ext import commands
 
+import sharing
 from rp import notes
 from rp.docs import DocsStore
 from settings import resolve_path
@@ -45,12 +46,8 @@ class Notes(commands.GroupCog, name="notes"):
         # The numbers shown now stay valid for this person until they look again.
         notes.freeze(self.docs, i.user.id, name)
         text = notes.describe(path, limit=100_000)
-        if len(text) <= 1900:
-            await i.response.send_message(text, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
-        else:
-            # Too long for one message: send the numbered list as a file.
-            file = discord.File(io.BytesIO(text.encode("utf-8")), filename="notes.md")
-            await i.response.send_message("-# The numbered notes are attached.", file=file, ephemeral=True)
+        # A sheet too long for one message arrives as an attached file.
+        await sharing.send_private(self.bot, i, text, f"/notes show {name}")
 
     @app_commands.command(description="Remove wrong notes. The bot will not file them there again.")
     @app_commands.describe(name="Character, or 'world: Name'",

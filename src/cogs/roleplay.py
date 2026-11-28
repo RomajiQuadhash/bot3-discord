@@ -15,6 +15,7 @@ import discord
 from discord import Interaction, app_commands
 from discord.ext import commands
 
+import sharing
 from rp.cast import NARRATOR, decide, mention_position
 from rp.docs import DocsStore
 from rp.length import ORDER, plan_length, trim_to_sentence
@@ -326,8 +327,12 @@ class Roleplay(commands.GroupCog, name="rp"):
     @app_commands.command(description="List the characters the bot has notes on.")
     async def characters(self, i: Interaction) -> None:
         names = self.docs.character_names()
-        text = ", ".join(names) if names else "No character sheets yet."
-        await i.response.send_message(f"-# {text[:1900]}", ephemeral=True)
+        if not names:
+            await i.response.send_message("-# No character sheets yet.", ephemeral=True)
+            return
+        await sharing.send_private(
+            self.bot, i, f"**Characters the bot has notes on ({len(names)})**\n" + ", ".join(names), "/rp characters"
+        )
 
 
 async def setup(bot: commands.Bot) -> None:
