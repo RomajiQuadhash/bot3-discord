@@ -29,6 +29,7 @@ from rp.collate import (
     parse_sheet,
     render_sheet,
 )
+from rp import notes as notes_tools
 from rp.docs import DocsStore
 from rp.progress import Progress, summary_line
 from rp.rules import ChannelRules, Rule
@@ -48,6 +49,7 @@ class Collation(commands.Cog):
         self._running = asyncio.Lock()
         self._unreadable = 0
         self._wake_run_done = False
+        self._players: set[str] = set()
         self._progress: Progress | None = None
         self.last_totals: dict[str, int] = {}
         self.last_summary = "No collation run yet."
@@ -194,13 +196,28 @@ class Collation(commands.Cog):
             is_proxy = msg.webhook_id is not None
             if msg.author.bot and not is_proxy:
                 continue
+            if not is_proxy:
+                # Remember who the people are, so a name like "pat | Rook" can
+                # be read the right way round.
+                self._players.update(
+                    n
+                    for n in (getattr(msg.author, attr, None) for attr in ("name", "display_name", "global_name"))
+                    if n
+                )
             messages.append(
                 SourceMessage(
                     msg.id, source.name, msg.author.display_name, msg.clean_content, is_proxy, world
                 )
             )
         messages.sort(key=lambda m: m.id)
+        self._save_players()
         return messages, newest
+
+    def _save_players(self) -> None:
+        path = self.docs.root / "state" / "players.json"
+        known = set(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else set()
+        if not self._players <= known:
+            path.write_text(json.dumps(sorted(known | self._players), ensure_ascii=False), encoding="utf-8")
 
     async def _politely(self, make_work):
         """Run one piece of model work, giving way whenever a roleplay reply wants the model.
@@ -523,9 +540,20 @@ class Collation(commands.Cog):
             await self._notice(f"Finished re-reading the descriptions with the corrected rules. {summary}")
             queue.pop("rebuild_canon")
             queue_path.write_text(json.dumps(queue), encoding="utf-8")
-        if queue.get("review_notes"):
-            # Rules first, so the review sees sheets that are already separated.
+        if queue.get("merge_tagged") or queue.get("review_notes"):
+            # Rules first, so later steps see sheets that are already separated.
             await self.apply_rule_changes()
+        if queue.get("merge_tagged"):
+            async with self._running:
+                self._backup_sheets()
+                self.collator._report(f"\n## Tagged names merged {time.strftime('%Y-%m-%d %H:%M')}\n")
+                merged = notes_tools.merge_tagged(self.docs, self.collator.players())
+                for tagged, kept in merged:
+                    self.collator._report(f"- Folded **{tagged}** into **{kept}**")
+                self.logger.info(f"Merged {len(merged)} sheets whose names carried a player tag")
+            queue.pop("merge_tagged")
+            queue_path.write_text(json.dumps(queue), encoding="utf-8")
+        if queue.get("review_notes"):
             summary = await self.review_notes()
             await self._notice(f"Finished checking my notes. {summary}")
         queue_path.unlink()

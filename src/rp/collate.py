@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from rp.cast import find_mentions, mention_position, same_character, same_name
+from rp.cast import find_mentions, fold, mention_position, same_character, same_name
 from rp.docs import DocsStore, slugify
 from rp.rules import Rule
 from services.llm import ChatBackend, GenParams
@@ -141,6 +141,30 @@ CONSOLIDATE_SCHEMA = {
     "properties": {"facts": {"type": "array", "items": {"type": "string"}}},
     "required": ["facts"],
 }
+
+
+_BRACKETED = re.compile(r"[\(\[\{<\u3014\u3010\u300c\u300e][^\)\]\}>\u3015\u3011\u300d\u300f]*[\)\]\}>\u3015\u3011\u300d\u300f]")
+_TAG_SEPARATOR = re.compile(r"\s+[|/~@\u2022\u00b7\u2014\u2013-]\s+")
+
+
+def base_name(name: str, players: set[str] = frozenset()) -> str:
+    """A character's name without the tag that says who is playing them.
+
+    On many servers a name is posted as "Rook (pat)", "Rook | pat" or
+    "Rook - pat". The tag is about the player, not the character, so it is
+    dropped: anything in brackets, and anything after a spaced separator. A
+    hyphen inside a word ("Jean-Luc", "Robo-Ada") is not a separator. If the
+    part before a separator is itself a known player's name, the character's
+    name is taken to be the part after it.
+    """
+    stripped = " ".join(_BRACKETED.sub(" ", name).split())
+    parts = [p.strip() for p in _TAG_SEPARATOR.split(stripped) if p.strip()]
+    if not parts:
+        return name.strip()
+    known = {fold(p).strip() for p in players}
+    if len(parts) > 1 and fold(parts[0]) in known and fold(parts[1]) not in known:
+        return parts[1]
+    return parts[0]
 
 
 def match_sheet(name: str, known: list[str]) -> str | None:
@@ -394,11 +418,20 @@ class Collator:
         name = " ".join(name.split())
         # A name the owner merged into another sheet keeps going to that sheet.
         aliases_path = self.log_root / "state" / "aliases.json"
-        if aliases_path.exists():
-            kept = json.loads(aliases_path.read_text(encoding="utf-8")).get(name.lower())
-            if kept:
-                return kept
+        aliases = json.loads(aliases_path.read_text(encoding="utf-8")) if aliases_path.exists() else {}
+        if aliases.get(name.lower()):
+            return aliases[name.lower()]
+        if self.cfg.ignore_name_tags:
+            # "Rook (pat)" is Rook: the tag names the player, not the character.
+            name = base_name(name, self.players())
+            if aliases.get(name.lower()):
+                return aliases[name.lower()]
         return match_sheet(name, self.docs.character_names()) or name
+
+    def players(self) -> set[str]:
+        """Names of the people who post on the server, as collected while reading."""
+        path = self.log_root / "state" / "players.json"
+        return set(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else set()
 
     async def _add_facts(
         self, path: Path, title: str, section: str, facts: list[str], origin: dict | None = None

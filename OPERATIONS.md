@@ -111,7 +111,7 @@ permission, or to be the configured owner.
 | `/notes edit <name> <number> <text>` | Rewords a note that is nearly right, for example one in the wrong tense. Your wording replaces the bot's and is kept under "Owner's notes"; the old wording does not come back. |
 | `/notes move <name> <number> <to>` | Moves a note that is really about someone else. It lands under "Owner's notes" on the other sheet. |
 | `/notes add <name> <text>` | Adds a fact in your own words under "Owner's notes". |
-| `/notes duplicates` | Lists sheets that look like the same character: names that differ only by accents, by a bracketed or trailing tag such as a username, or where one is a shorter form of the other. Nothing is merged; it is a list for you to judge. |
+| `/notes duplicates` | Lists sheets that look like the same character but that the bot did not merge itself, mostly where one name is a shorter form of the other and more than one sheet could fit. Nothing is merged; it is a list for you to judge. |
 | `/notes merge <source> <into>` | Folds a duplicate sheet into the one to keep. The old name is filed under the kept sheet from then on. |
 | `/notes rebuild` | Re-reads the description channels from scratch (see above). |
 
@@ -121,6 +121,13 @@ name box offers both kinds as you type.
 
 Numbers come from `/notes show` and shift after a removal, so run `show`
 again before removing a second note from the same sheet.
+
+Names are matched without their player tag. "Rook (pat)", "Rook | pat" and
+"Rook - pat" are all filed as Rook, because the tag says who is playing, not
+who the character is. Accents and capitals do not matter either. A hyphen
+inside a word is part of the name, so "Alternate-Rook" stays a separate character.
+On a server where two different characters share a name and the tag is what
+tells them apart, turn this off with `collate.ignore_name_tags = false`.
 
 "Owner's notes" sit at the top of a sheet. The bot never rewrites them, and
 when a sheet has to be shortened to fit a prompt they are the last thing cut.

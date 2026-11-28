@@ -18,6 +18,8 @@ from rp.collate import (
     OBSERVED,
     OWNER_NOTES,
     _bullets,
+    base_name,
+    match_sheet,
     merge_facts,
     parse_sheet,
     render_sheet,
@@ -172,20 +174,13 @@ def find_duplicates(docs: DocsStore) -> list[tuple[str, str, str]]:
     names = docs.character_names()
     size = {n: len(numbered(target_path(docs, n)[0])) for n in names}
 
-    def base(name: str) -> str:
-        # The name without anything in brackets or after a separator, which is
-        # where a player's username or a tag usually sits.
-        stripped = re.sub(r"[\(\[\{].*?[\)\]\}]", " ", name)
-        stripped = re.split(r"\s[-|/~@]\s|\s[-|/~@]$", stripped)[0]
-        return " ".join(stripped.split())
-
     pairs = []
     for i, a in enumerate(names):
         for b in names[i + 1:]:
             if same_name(a, b):
                 why = "same name apart from accents, case or punctuation"
-            elif base(a) and base(b) and (base(a) != a or base(b) != b) and same_name(base(a), base(b)):
-                why = "same name once a bracketed or trailing tag is removed"
+            elif (base_name(a) != a or base_name(b) != b) and same_name(base_name(a), base_name(b)):
+                why = "same name once a player tag is removed"
             elif same_character(a, b):
                 why = "one is a shorter form of the other"
             else:
@@ -193,6 +188,24 @@ def find_duplicates(docs: DocsStore) -> list[tuple[str, str, str]]:
             keep, duplicate = (a, b) if size[a] >= size[b] else (b, a)
             pairs.append((keep, duplicate, why))
     return pairs
+
+
+def merge_tagged(docs: DocsStore, players: set[str] = frozenset()) -> list[tuple[str, str]]:
+    """Fold every sheet whose name carries a player tag into the untagged character.
+
+    "Rook (pat)" goes into "Rook". If no untagged sheet exists yet, the tagged
+    one becomes it. Returns the (tagged name, kept name) pairs.
+    """
+    merged = []
+    for name in docs.character_names():
+        plain = base_name(name, players)
+        if plain == name or not plain:
+            continue
+        others = [n for n in docs.character_names() if n != name]
+        keep = match_sheet(plain, others) or plain
+        if merge_sheets(docs, name, keep) is not None:
+            merged.append((name, keep))
+    return merged
 
 
 def merge_sheets(docs: DocsStore, source: str, into: str) -> int | None:
