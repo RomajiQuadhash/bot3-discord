@@ -396,30 +396,41 @@ class Collation(commands.Cog):
             self.collator._report(f"\n## Canon rebuilt {time.strftime('%Y-%m-%d %H:%M')}\n")
             root = self.docs.root
             staging = root / "state" / "rebuild"
-            if staging.exists():
-                shutil.rmtree(staging)
-            for folder in ("characters", "worlds"):
-                shutil.copytree(root / folder, staging / folder)
-            if (root / "world.md").exists():
-                shutil.copy2(root / "world.md", staging / "world.md")
+            # A rebuild takes an hour or more. If the bot stopped part-way, the
+            # side folder and its record of finished sources are still there,
+            # and the work carries on from them instead of starting over.
+            record_path = staging / "done.json"
+            if record_path.exists():
+                record = json.loads(record_path.read_text(encoding="utf-8"))
+                self.logger.info(
+                    f"Resuming a canon rebuild: {len(record['sources'])} channels or threads already done"
+                )
+            else:
+                if staging.exists():
+                    shutil.rmtree(staging)
+                for folder in ("characters", "worlds"):
+                    shutil.copytree(root / folder, staging / folder)
+                if (root / "world.md").exists():
+                    shutil.copy2(root / "world.md", staging / "world.md")
+                cleared = [*(staging / "characters").glob("*.md"), *(staging / "worlds").glob("*.md"), staging / "world.md"]
+                for path in cleared:
+                    if not path.exists():
+                        continue
+                    title, sections = parse_sheet(path.read_text(encoding="utf-8"))
+                    sections.pop(CANON_TEXT, None)
+                    sections.pop(CANON_NOTES, None)
+                    path.write_text(render_sheet(title, sections), encoding="utf-8")
+                record = {"sources": [], "read": 0, "notes": 0}
+                record_path.write_text(json.dumps(record), encoding="utf-8")
             staged = Collator(DocsStore(staging), self.bot.llm, self.cfg)
             staged.log_root = root  # the report and the source log stay in the real folder
 
-            files = [*(staging / "characters").glob("*.md"), *(staging / "worlds").glob("*.md"), staging / "world.md"]
-            for path in files:
-                if not path.exists():
-                    continue
-                title, sections = parse_sheet(path.read_text(encoding="utf-8"))
-                sections.pop(CANON_TEXT, None)
-                sections.pop(CANON_NOTES, None)
-                path.write_text(render_sheet(title, sections), encoding="utf-8")
-
             rules = self.rules.load()
-            read = notes = 0
+            read, notes = record["read"], record["notes"]
             for channel_id in self._sources()["canon"]:
                 for source in await self._expand(channel_id):
                     rule = self._rule_for(rules, source)
-                    if rule.skip:
+                    if rule.skip or source.id in record["sources"]:
                         continue
                     try:
                         messages, newest = await self._new_messages(source, "canon", from_start=True)
@@ -436,6 +447,9 @@ class Collation(commands.Cog):
                     # Everything up to here has now been read, so a later routine
                     # read must not take the same messages again.
                     self._advance_checkpoint(source.id, newest)
+                    record["sources"].append(source.id)
+                    record["read"], record["notes"] = read, notes
+                    record_path.write_text(json.dumps(record), encoding="utf-8")
 
             # Put the rebuilt canon into the live sheets. Only the two canon
             # sections are replaced: anything else in a live sheet (roleplay
@@ -458,13 +472,17 @@ class Collation(commands.Cog):
                 live_title, live = (
                     parse_sheet(live_files[relative].read_text(encoding="utf-8")) if relative in live_files else ("", {})
                 )
-                sections = live if relative in live_files else rebuilt
-                for section in (CANON_TEXT, CANON_NOTES):
-                    sections.pop(section, None)
-                    if rebuilt.get(section):
-                        sections[section] = rebuilt[section]
-                if rebuilt.get(WORLDS) and not sections.get(WORLDS):
-                    sections[WORLDS] = rebuilt[WORLDS]
+                if relative in live_files:
+                    sections = dict(live)
+                    for section in (CANON_TEXT, CANON_NOTES):
+                        sections.pop(section, None)
+                        if rebuilt.get(section):
+                            sections[section] = rebuilt[section]
+                    if rebuilt.get(WORLDS) and not sections.get(WORLDS):
+                        sections[WORLDS] = rebuilt[WORLDS]
+                else:
+                    # A sheet the rebuild created: take it whole.
+                    sections = dict(rebuilt)
                 target = root / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(render_sheet(live_title or rebuilt_title, sections), encoding="utf-8")
