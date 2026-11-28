@@ -166,7 +166,9 @@ posts when enough has changed to be worth reading.
 ## Commands
 
 Day-to-day running (starting, stopping safely, keeping notes current and
-correcting them with `/notes`) is covered in [OPERATIONS.md](OPERATIONS.md).
+correcting them with `/notes`) is covered in [OPERATIONS.md](OPERATIONS.md),
+which `/help` links to from Discord. Where things are in the code, and how to
+change them, is in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 All commands are under `/rp` and work in the channels listed in `RP_CHANNEL_IDS`.
 Changing settings requires the Manage Messages permission.
@@ -181,6 +183,7 @@ Changing settings requires the Manage Messages permission.
 | `/rp characters` | List characters with a sheet |
 | `/collate` | Read new messages now and update the notes |
 | `/guide` | Post the guide now |
+| `/help` | A short list of the commands, and a link to the operating guide |
 
 ## Reply length and the time budget
 

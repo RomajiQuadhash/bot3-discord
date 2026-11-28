@@ -1,0 +1,287 @@
+# Working on the bot
+
+For whoever changes the code or the machine it runs on. Day-to-day use is in
+[OPERATIONS.md](OPERATIONS.md); first-time setup is in [README.md](README.md).
+
+Functions are named here rather than given line numbers, which go stale.
+Search for the name in the file.
+
+## Updating and reconfiguring
+
+### A new version of the code
+
+```
+git pull
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Then stop the bot and start it again. The second command only matters when
+`requirements.txt` has changed; it is harmless otherwise.
+
+### A different model or graphics settings
+
+Edit `settings.local.toml` (model path, `gpu_layers`, `extra_args`), then
+restart. After changing models, set `llama.min_write_tps` a little under the
+speed the new model logs at start-up.
+
+### Restarting after a change
+
+Nothing is reloaded while the bot runs: every code or settings change needs a
+restart. `channel-rules.toml` is the one exception and is re-read at each
+routine read.
+
+Before restarting, check the end of `logs/bot.log` in the docs folder. A read
+and a canon rebuild both save their place after every batch, so stopping them
+costs a minute or two. Applying a changed channel rule does **not** save its
+place: stopped part-way, it starts again from the beginning. Wait for the
+line `Applied N channel rule(s)` if one is in progress.
+
+## Where the files are
+
+### The repository
+
+```
+start.bat                 starts the bot in its own window
+settings.toml             default tuning, safe to commit (see "Settings")
+.env.example              the keys .env needs, with no values
+requirements.txt
+README.md                 setup, and how the bot behaves
+OPERATIONS.md             running it day to day; /help links here
+DEVELOPMENT.md            this file
+
+src/
+  bot.py                  the Bot class: start-up, which channels count, the model lock
+  settings.py             reads settings.toml and settings.local.toml
+  cogs/                   everything that touches Discord; one file per feature
+    roleplay.py           replying in a scene, and the /rp commands
+    collation.py          reading the server into notes, and /collate
+    notes.py              the /notes commands
+    guide.py              posting the digest of notes, and /guide
+    help.py               /help
+    admin.py              /shutdown
+  rp/                     the logic, with no Discord in it; this is what gets tested
+    cast.py               who speaks: name matching and the casting decision
+    prompt.py             building the prompt, and reading the speaker off a reply
+    length.py             choosing a reply length that fits the time budget
+    docs.py               reading the docs folder (DocsStore)
+    collate.py            turning messages into notes (Collator), and the sheet format
+    notes.py              corrections: remove, move, edit, undo, restore, merge
+    rules.py              channel-rules.toml
+    progress.py           the progress page for a long read
+    guide.py              building the guide text and deciding when to post it
+  services/
+    llm.py                the model backends, and the speed tracker (Pace)
+    llama_server.py       starting and stopping llama-server.exe
+
+bench/
+  probe_runtime.py        speed of one runtime with one model
+  run_bench.py            plays made-up scenes through several models
+  scenarios.json          those scenes
+```
+
+`src/cogs` holds thin wrappers. A cog collects what Discord gives it, calls
+into `src/rp`, and sends the answer. Put new behaviour in `src/rp`, where it
+can be run without a Discord connection.
+
+### The docs folder
+
+Set by `paths.docs_dir`. Everything in it is private to the server and none
+of it is ever committed.
+
+| Path | Holds | Written by |
+|---|---|---|
+| `premise.md` | The setting in a few paragraphs | You |
+| `world.md`, `worlds/<name>.md` | Notes on the setting, and on each world | `Collator` |
+| `characters/<name>.md` | One sheet per character | `Collator`, `rp/notes.py`, you |
+| `channel-rules.toml` | Conventions for particular channels | You; template from `rp/rules.py` |
+| `output/rp_output.md` | Every reply the bot wrote, with timing | `DocsStore.append_output` |
+| `logs/bot.log` | The log: counts, timings, errors, never message text | `Bot._log_to_file` |
+| `progress.html`, `state/progress.json` | Progress of a long read | `rp/progress.py` |
+| `tidy-report.md` | Every note the bot itself moved or removed | `Collator._report` |
+| `_superseded/` | Sheets as they were before each bulk change, and merged-away sheets | `Collation._backup_sheets`, `merge_sheets` |
+| `state/checkpoint.json` | Last message read in each channel and thread | `Collator.save_checkpoint` |
+| `state/provenance.jsonl` | Which channel each note came from | `Collator._record_origin` |
+| `state/players.json` | Names of the people who post, for stripping player tags | `Collation._save_players` |
+| `state/rules-applied.json` | The channel rules already applied, to spot changes | `Collation.apply_rule_changes` |
+| `state/after-scan.json` | Jobs queued to run after the next read | `Collation._after_scan_tasks` |
+| `state/rebuild/` | A canon rebuild in progress, built aside from the live sheets | `Collation.rebuild_canon` |
+| `state/channels.json` | Per-channel reply mode, length and pinned character | `DocsStore.save_channel` |
+| `state/voices.json` | Which character each recent bot message was spoken as | `DocsStore.record_voice` |
+| `state/guide.json` | When the guide was last posted | `rp/guide.py` |
+| `state/rejected.jsonl` | Every removed note, so it stays removed | `rp/notes.py` |
+| `state/undo.json` | The last 30 corrections, for `/notes undo` | `rp/notes.py` |
+| `state/note-views.json` | The numbering each person last saw for each sheet | `rp/notes.py` |
+| `state/aliases.json` | Names merged away, and the sheet each now means | `merge_sheets` |
+| `state/corrections.jsonl` | A dated log of every correction made by command | `rp/notes.py` |
+
+A sheet is Markdown with a `# Name` heading and `## ` sections. The sections
+and their order are `SECTION_ORDER` in `rp/collate.py`; `parse_sheet` and
+`render_sheet` read and write them. Order matters: a sheet cut to fit a
+prompt is cut from the end, so the owner's notes and canon survive longest.
+
+## Settings
+
+| File | Holds | Read by |
+|---|---|---|
+| `settings.toml` | Defaults for every tunable value, with a comment on each | `settings.load_settings` |
+| `settings.local.toml` | This machine's paths and model; overrides the file above | the same |
+| `.env` | The token and every Discord ID | `Bot.__init__`, with `decouple.config` |
+
+Settings arrive as `bot.settings.<section>.<name>`. To add one, add it with
+a comment to `settings.toml` and read it where it is used. Anything that
+names a server, a channel or a person belongs in `.env`, never in
+`settings.toml`.
+
+## Where each thing happens
+
+### Slash commands
+
+Every file in `src/cogs` is loaded at start-up by `Bot._load_extensions`,
+and the commands are registered on the one server by `Bot._sync_commands`.
+There is no list to add a new file to.
+
+| Command | File | Function |
+|---|---|---|
+| `/help` | `cogs/help.py` | `Help.show_help`; the text is `SUMMARY`, the link is `help.url` in settings |
+| `/rp respond`, `length`, `pin`, `unpin`, `status`, `characters` | `cogs/roleplay.py` | methods of the same names on `Roleplay` |
+| `/notes show`, `remove`, `undo`, `removed`, `restore`, `move`, `edit`, `add`, `merge`, `duplicates`, `rebuild` | `cogs/notes.py` | methods of the same names on `Notes`; the work is in `rp/notes.py` |
+| `/collate` | `cogs/collation.py` | `Collation.collate` |
+| `/guide` | `cogs/guide.py` | `Guide.guide` |
+| `/shutdown` | `cogs/admin.py` | `Admin.shutdown` |
+
+To add a command:
+
+1. Add a method decorated with `@app_commands.command` to the cog it belongs
+   with. In a `GroupCog` (`Roleplay`, `Notes`) it becomes a subcommand of the
+   group; in a plain `Cog` it is a top-level command and needs `name=`.
+2. For a new group or feature, add a file to `src/cogs` ending in an
+   `async def setup(bot)` that calls `bot.add_cog`.
+3. Check permission at the top of the method, as the others do (`_denied`,
+   or a comparison with `bot.dev_id`). Answer with `ephemeral=True` unless
+   the whole channel should see it.
+4. Restart. The new command appears at once, because registration is per
+   server.
+5. Add it to `SUMMARY` in `cogs/help.py` and to OPERATIONS.md.
+
+### A message arrives, and the bot replies
+
+All in `cogs/roleplay.py` unless marked.
+
+1. `Roleplay.on_message` ignores other servers, other bots and channels out
+   of scope (`Bot.is_rp_channel`, `Bot.is_excluded` in `bot.py`).
+2. `_worth_a_look` is a cheap filter: is the bot mentioned, is a known name
+   in the text, is an exchange under way.
+3. `_reply_soon` waits `rp.debounce_seconds` so a burst of messages gets one
+   reply, then calls `_reply`.
+4. `_reply` reads the scene with `_scene_history` and asks `decide` in
+   `rp/cast.py` whether to speak and as whom. That decision uses no model.
+5. It takes the model: `Bot.reply_priority()` tells background note-taking
+   to give way, and `Bot.llm_lock` makes sure one request runs at a time.
+6. `build_system_prompt` and `build_messages` in `rp/prompt.py` assemble the
+   prompt. `plan_length` in `rp/length.py` sets the length, within the
+   token budget from `Pace.budget_tokens` in `services/llm.py`.
+7. The reply comes back from `bot.llm.chat`. `split_speaker` reads the
+   speaker's name off it, and it is posted and recorded with
+   `DocsStore.record_voice` and `DocsStore.append_output`.
+
+To change **how it writes**, edit `RULES` in `rp/prompt.py`. To change
+**when it speaks or as whom**, edit `decide` in `rp/cast.py`. To change
+**what the model is told about a scene**, edit `build_system_prompt`.
+
+### The bot reads the server
+
+All in `cogs/collation.py` unless marked.
+
+1. `Collation.periodic` runs every `collate.interval_minutes` and calls
+   `run`. `/collate` calls the same `run`.
+2. `run` lists what to read with `_sources` and `_expand` (channels, their
+   threads, whole categories), then `_new_messages` fetches what is newer
+   than the checkpoint. This is the only place message history is read for
+   note-taking.
+3. Each batch goes to `Collator.ingest` in `rp/collate.py`: `extract` asks
+   the model for facts as JSON, `_apply_rule` corrects the answer with what
+   is certain (the channel's rule, who was actually named), and `_add_facts`
+   files them, skipping duplicates and anything on the rejected list.
+4. The checkpoint moves after every batch (`_advance_checkpoint`).
+5. `_after_scan_tasks` then runs whatever is queued in
+   `state/after-scan.json`: `rebuild_canon`, the merge of player-tagged
+   sheets, `review_notes`. `apply_rule_changes` handles edited channel rules.
+6. `_politely` wraps every model call made here, so a roleplay reply can
+   interrupt.
+
+The wording of what the model is asked is at the top of `rp/collate.py`:
+`COMMON_RULES` and `INSTRUCTIONS` for note-taking, `REVIEW_INSTRUCTIONS`,
+`SORT_INSTRUCTIONS` and `CONSOLIDATE_INSTRUCTIONS` for the clean-ups, each
+with a JSON schema beside it that the answer is held to.
+
+### Names
+
+Deciding whether two names are one character is the part most likely to
+need adjusting for a new server, and it lives in few places:
+
+| Question | Function |
+|---|---|
+| Is this the same sheet? Strict: only a title may differ | `same_name` in `rp/cast.py` |
+| Might a person be playing this character? Loose | `same_character` in `rp/cast.py` |
+| Which characters does this text name? | `find_mentions`, `find_characters` in `rp/cast.py` |
+| What is the name without the player's tag? | `base_name` in `rp/collate.py` |
+| Which existing sheet does a new name belong to? | `match_sheet`, then `Collator._resolve_name` in `rp/collate.py` |
+| What file does a name go in? | `slugify` in `rp/docs.py` |
+| Which merged-away names still mean a character? | `other_names` in `rp/docs.py` |
+
+Accents and capitals are folded by `fold`. A hyphenated name is one word
+throughout (`_words`), which is what keeps a prefixed version of a character
+apart from the plain one.
+
+### Other entry points
+
+| To change | Look at |
+|---|---|
+| Which channels are read, spoken in or excluded | `Bot.__init__` (reads `.env`), `Bot.is_excluded`, `is_open_channel`, `is_rp_channel` |
+| Which world a channel belongs to | `Bot.world_of` |
+| Where the bot's own status lines go | `Bot.notice_channel`, `Collation._notice` |
+| The start-up checks and their messages | `Bot._check_access`, `Bot._warm_up` |
+| The model backend, or adding one | `ChatBackend` and its two implementations in `services/llm.py`; chosen in `Bot._start_llm` |
+| How llama-server is launched | `LlamaServerConfig.command` in `services/llama_server.py` |
+| Corrections to notes | `rp/notes.py`; each command there records an undo step with `_remember` |
+| Channel rules: the settings and the template | `Rule` and `TEMPLATE` in `rp/rules.py`; applied in `Collator._apply_rule` |
+| The progress page | `render_html` in `rp/progress.py` |
+| The guide's contents and timing | `build_guide`, `should_post` in `rp/guide.py` |
+
+Two cogs talk to each other only through events: `Collation.run` dispatches
+`docs_updated`, which `Guide.on_docs_updated` listens for.
+
+## Trying a change
+
+The functions in `src/rp` take a `DocsStore` and plain values, so most
+changes can be tried without Discord or the model:
+
+1. Make a temporary folder and a `DocsStore` on it.
+2. Write a few made-up sheets with `render_sheet`.
+3. Call the function and print what the sheets hold afterwards.
+
+For anything that asks the model, subclass `Collator` and replace `_ask`
+with a function returning the answer you want to test against. Importing a
+cog needs `DEV_ID` and `GUILD_ID` set in the environment first; any numbers
+will do. Use made-up names and facts only, never text from the server.
+
+The `tests/` folder is gitignored, so scripts kept there stay local.
+
+To compare models or runtimes, see "Measuring speed and comparing models"
+in the README.
+
+## Keeping the server's data out of git
+
+The repository is public and the docs folder is not. The `.gitignore` covers
+the usual places (`.env`, `*.local.toml`, `data/`, `logs/`, `output/`,
+`*.jsonl`), but an example in a comment or a document can leak just as
+easily as a file. Before committing:
+
+- Examples in code, comments and documents use made-up names ("Rook",
+  "Alternate-"), never a character, channel, world or person from the server.
+- No channel, server, message or user IDs anywhere outside `.env`.
+- Search the staged change for the server's own names before pushing:
+  `git diff --cached | findstr /i "name1 name2"`.
+
+Commits are one idea each, with a message that says why, so the history can
+be read as the path of development and any single change can be reverted.

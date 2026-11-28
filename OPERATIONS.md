@@ -1,7 +1,12 @@
 # Operating the bot
 
 Day-to-day instructions: starting, stopping, keeping its notes current and
-correcting them. Setup from scratch is in [README.md](README.md).
+correcting them. `/help` in Discord gives a short list of the commands and a
+link to this page.
+
+Setup from scratch is in [README.md](README.md). Updating the code, changing
+the model, and where things are in the code and the docs folder are in
+[DEVELOPMENT.md](DEVELOPMENT.md).
 
 Throughout, "the docs folder" means the folder set as `paths.docs_dir` in
 `settings.local.toml`. Everything the bot knows about your server lives there
@@ -79,21 +84,9 @@ A rebuild keeps roleplay notes, your own notes and anything you removed (see
 "Correcting its notes"). It overwrites hand edits made *inside* the two canon
 sections, because those are regenerated from the channels.
 
-### New version of the code
+### A new version of the code, or a different model
 
-```
-git pull
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
-
-Then stop the bot and start it again. The second command only matters when
-`requirements.txt` has changed; it is harmless otherwise.
-
-### A different model or graphics settings
-
-Edit `settings.local.toml` (model path, `gpu_layers`, `extra_args`), then
-restart. After changing models, set `llama.min_write_tps` a little under the
-speed the new model logs at start-up.
+Both need a restart and are covered in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Correcting its notes
 
@@ -139,17 +132,11 @@ tells them apart, turn this off with `collate.ignore_name_tags = false`.
 "Owner's notes" sit at the top of a sheet. The bot never rewrites them, and
 when a sheet has to be shortened to fit a prompt they are the last thing cut.
 
-What each correction leaves behind, all in the docs folder:
-
-| File | Holds |
-|---|---|
-| `state/rejected.jsonl` | Every removed note, so it stays removed |
-| `state/undo.json` | The last 30 corrections, for `/notes undo` |
-| `state/note-views.json` | The numbering each person last saw for each sheet |
-| `state/aliases.json` | Names you merged, and the sheet each now goes to |
-| `state/corrections.jsonl` | A dated log of every correction made by command |
-| `tidy-report.md` | Every note the bot itself moved or removed during a clean-up |
-| `_superseded/` | Copies of the sheets from before each bulk change, and sheets set aside |
+Two places in the docs folder are worth knowing when checking what changed:
+`tidy-report.md` lists every note the bot itself moved or removed during a
+clean-up, and `_superseded/` holds copies of the sheets from before each bulk
+change, along with sheets set aside by a merge. The files that record your
+corrections are listed in [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Rules for particular channels
 
