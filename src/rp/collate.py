@@ -889,6 +889,44 @@ class Collator:
         state.write_text(json.dumps(judged), encoding="utf-8")
         return len(looked_at), len(flagged)
 
+    def hold_back_descriptions(self) -> tuple[int, int]:
+        """Hold a description back while any note taken from it is restricted. Uses no model.
+
+        A character's canon notes are drawn from the same text as their
+        word-for-word description. If one of those notes is restricted, the
+        description contains that material too, whatever was made of the
+        description when it was judged as a whole. Which descriptions were
+        moved for this reason is remembered, so one goes back when its notes
+        are no longer restricted. Returns (held back, put back).
+        """
+        root = self.docs.root
+        state = self.log_root / "state" / "descriptions-held.json"
+        held = set(json.loads(state.read_text(encoding="utf-8"))) if state.exists() else set()
+        before = set(held)
+        moved = back = 0
+        for path in sorted((root / "characters").glob("*.md")):
+            file = path.relative_to(root).as_posix()
+            title, sections = parse_sheet(path.read_text(encoding="utf-8"))
+            marked = any(content.is_marked(n) for n in _bullets(sections.get(CANON_NOTES, "")))
+            if marked and sections.get(CANON_TEXT):
+                sections[RESTRICTED_TEXT] = (sections.get(RESTRICTED_TEXT, "") + "\n\n" + sections.pop(CANON_TEXT)).strip()
+                held.add(file)
+                moved += 1
+                self._report(f"- Description of **{title}** held back: a note taken from it is restricted.")
+            elif not marked and file in held:
+                held.discard(file)
+                if not sections.get(RESTRICTED_TEXT):
+                    continue
+                sections[CANON_TEXT] = (sections.get(CANON_TEXT, "") + "\n\n" + sections.pop(RESTRICTED_TEXT)).strip()
+                back += 1
+                self._report(f"- Description of **{title}** put back: none of its notes is restricted now.")
+            else:
+                continue
+            path.write_text(render_sheet(title, sections), encoding="utf-8")
+        if held != before:
+            state.write_text(json.dumps(sorted(held)), encoding="utf-8")
+        return moved, back
+
     # --- corrections after a channel's rule changes -------------------------
     # Notes already on file carry no record of where they came from, so these
     # work from content: a note that restates something now known to belong

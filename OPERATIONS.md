@@ -190,6 +190,9 @@ what counts.
 - After that, only what each read adds is judged.
 - Each note is judged once. A mark you lift by hand is not put back, and the
   owner's own notes are never judged.
+- A description is also held back whenever a note taken from it is
+  restricted, however that note came to be marked, and put back when none
+  is. The model judges a long description less reliably than a single note.
 - It will get some wrong in both directions. Every mark it sets is listed in
   `tidy-report.md`, and `/notes restrict` sets or lifts a mark.
 

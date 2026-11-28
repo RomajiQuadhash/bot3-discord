@@ -128,6 +128,7 @@ of it is ever committed.
 | `state/players.json` | Names of the people who post, for stripping player tags | `Collation._save_players` |
 | `state/rules-applied.json` | The channel rules already applied, to spot changes | `Collation.apply_rule_changes` |
 | `state/restricted-applied.json` | Which rules were restricted when notes were last marked | `Collator.apply_restrictions` |
+| `state/descriptions-held.json` | Descriptions held back because a note taken from them is restricted | `Collator.hold_back_descriptions` |
 | `state/content-reviewed.json` | Fingerprints of the notes the model has already judged for content level | `Collator.review_content_of` |
 | `state/after-scan.json` | Jobs queued to run after the next read | `Collation._after_scan_tasks` |
 | `state/stop-request` | Left by `stop.bat`; the bot removes it and stops | `src/stop.py`, `Bot._watch_for_stop_request` |
@@ -309,6 +310,7 @@ restricted source lives in the `RESTRICTED_TEXT` section.
 | Marking notes already on file when a rule changes | `Collator.apply_restrictions`, from `state/provenance.jsonl`; no model, no re-read |
 | Marking by the model | `Collation.review_content` runs after each read when `content.mark_with_model` is on; `Collator.review_content_of` judges one file. The wording is `CONTENT_INSTRUCTIONS`, with the `content.restricted_means` setting filled in |
 | Marking by hand | `restrict_notes` in `rp/notes.py` |
+| Holding back a description when a note taken from it is restricted | `Collator.hold_back_descriptions`, run after each read; no model |
 | Whether a place may use them | `Bot.restricted_allowed`, from `Bot.place_kinds`, the `content.allow_restricted_in` setting and the channel's own setting (`ChannelSettings.content`) |
 | Leaving them out | `visible` in `rp/content.py`. Every path that hands notes to the model or to the public goes through it: `Roleplay._reply`, `gather` in `rp/discuss.py`, `build_guide` in `rp/guide.py` |
 

@@ -106,6 +106,7 @@ class Collation(commands.Cog):
             await self.apply_rule_changes()
             await self.apply_restrictions()
             await self.review_content()
+            self._hold_back_descriptions()
         except Exception:
             self.logger.exception("Collation run failed")
         finally:
@@ -651,6 +652,17 @@ class Collation(commands.Cog):
             self.logger.info(summary)
             return summary
 
+    def _hold_back_descriptions(self) -> str:
+        """Keep descriptions in step with the restricted marks on their notes. Quick, and uses no model."""
+        if self._running.locked():
+            return ""  # a job is rewriting sheets: next time
+        moved, back = self.collator.hold_back_descriptions()
+        if not moved and not back:
+            return ""
+        summary = f"Held back {moved} descriptions with restricted notes and put {back} back."
+        self.logger.info(summary)
+        return summary
+
     async def review_content(self) -> str:
         """Have the model mark restricted material in whatever it has not judged yet.
 
@@ -733,7 +745,8 @@ class Collation(commands.Cog):
         summary = await self.run()
         rules = await self.apply_rule_changes()
         marks = await self.apply_restrictions()
-        await i.followup.send(f"-# {summary} {rules} {marks}".strip(), ephemeral=True)
+        held = self._hold_back_descriptions()
+        await i.followup.send(f"-# {summary} {rules} {marks} {held}".strip(), ephemeral=True)
 
 
 async def setup(bot: commands.Bot) -> None:
