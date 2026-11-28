@@ -164,7 +164,7 @@ Discord cannot turn a message only you can see into a public one, so the bot
 posts a copy instead. There are two ways:
 
 - **Show everyone**, the button under an answer, shares that answer. It
-  works for about a quarter of an hour after the answer arrives.
+  keeps working for as long as you can still see the answer.
 - **`/reveal`** shares the last answer you were given, wherever you run it.
 
 Both work for `/discuss`, `/version`, `/help`, `/rp characters` and

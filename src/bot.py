@@ -12,6 +12,7 @@ import discord
 from decouple import Csv, config
 from discord.ext import commands
 
+import sharing
 from rp import content
 from services import host_events, keep_awake
 from services.llama_server import LlamaServer, LlamaServerConfig
@@ -190,6 +191,8 @@ class Bot(commands.Bot):
         logging.getLogger().addHandler(handler)
 
     async def setup_hook(self) -> None:
+        # Buttons under answers sent before this start must still work.
+        self.add_dynamic_items(sharing.ShareButton)
         if self.settings.host.keep_awake:
             if keep_awake.hold():
                 self.logger.info("Keeping the PC from sleeping when idle while the bot runs")
