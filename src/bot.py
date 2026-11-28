@@ -12,7 +12,7 @@ import discord
 from decouple import Csv, config
 from discord.ext import commands
 
-from services import keep_awake
+from services import host_events, keep_awake
 from services.llama_server import LlamaServer, LlamaServerConfig
 from services.llm import ChatBackend, DeepSeekBackend, GenParams, LlamaCppBackend
 from settings import load_settings, resolve_path
@@ -173,6 +173,11 @@ class Bot(commands.Bot):
                 self.logger.info("Keeping the PC from sleeping when idle while the bot runs")
             elif sys.platform == "win32":
                 self.logger.warning("Windows refused the request to stay awake; the PC may sleep when idle")
+        # Whenever the bot stops being reachable it should also stop looking
+        # online in Discord. A clean stop does that by itself; these cover the
+        # ways of stopping that are not clean, and the PC going to sleep.
+        host_events.watch(asyncio.get_running_loop(), self.close, self._show_offline, self._show_online)
+        self._stop_watch = asyncio.create_task(self._watch_for_stop_request())
         await self._start_llm()
         await self._load_extensions()
 
@@ -263,14 +268,54 @@ class Bot(commands.Bot):
         except discord.HTTPException as e:
             self.logger.error(f"Failed to sync commands: {e}")
 
+    async def _show_online(self) -> None:
+        if self.is_closed() or self.ws is None:
+            return
+        try:
+            await self.change_presence(
+                status=discord.Status.online,
+                # A custom status shows its text exactly as written. A "playing"
+                # activity leaves the "Playing" label up to each Discord client,
+                # and current clients show only the name.
+                activity=discord.CustomActivity(name="Playing: a part"),
+            )
+        except Exception:
+            # The connection is down, as after a long sleep. Reconnecting
+            # brings on_ready or on_resumed, which call this again.
+            pass
+
+    async def _show_offline(self) -> None:
+        """Look offline while still connected, for the moments before the PC sleeps."""
+        if self.is_closed() or self.ws is None:
+            return
+        try:
+            await self.change_presence(status=discord.Status.invisible)
+        except Exception:
+            pass
+
+    async def on_resumed(self) -> None:
+        # A connection picked up where it left off keeps whatever status was
+        # last sent, which may be the "offline" sent before a sleep.
+        await self._show_online()
+
+    def _stop_request_path(self) -> Path:
+        return resolve_path(self.settings.paths.docs_dir) / "state" / "stop-request"
+
+    async def _watch_for_stop_request(self) -> None:
+        """Stop cleanly when stop.bat asks, so a scripted stop need not kill the process."""
+        path = self._stop_request_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)  # one left over from before this start
+        while not self.is_closed():
+            await asyncio.sleep(2)
+            if path.exists():
+                path.unlink(missing_ok=True)
+                self.logger.info("Stop requested by stop.bat")
+                await self.close()
+                return
+
     async def on_ready(self) -> None:
-        await self.change_presence(
-            status=discord.Status.online,
-            # A custom status shows its text exactly as written. A "playing"
-            # activity leaves the "Playing" label up to each Discord client,
-            # and current clients show only the name.
-            activity=discord.CustomActivity(name="Playing: a part"),
-        )
+        await self._show_online()
         self.logger.info(f"Bot is ready! Logged in as {self.user} (ID: {self.user.id})")
         self._check_access()
 
@@ -346,12 +391,26 @@ class Bot(commands.Bot):
                 self.logger.info(f"Roleplay channel {number} is reachable with the permissions needed")
 
     async def close(self) -> None:
+        # Stopping is asked for more than once: by whatever started it, and
+        # again by the library as the bot winds down. Everyone waits for the
+        # same shutdown, so the program does not exit with part of it undone.
+        if getattr(self, "_shutdown", None) is None:
+            self._shutdown = asyncio.ensure_future(self._shut_down())
+        await asyncio.shield(self._shutdown)
+
+    async def _shut_down(self) -> None:
         keep_awake.release()
+        # Look offline first. It takes a moment, and when the window is being
+        # closed there are only a few seconds before Windows ends the program.
+        await self._show_offline()
         if self.llm:
             await self.llm.aclose()
         if self._llama_server:
             await self._llama_server.stop()
+        # Closing the connection comes last: the library lets the program
+        # exit as soon as it is closed, finished or not.
         await super().close()
+        self.logger.info("The bot has stopped cleanly")
 
 
 def main() -> None:

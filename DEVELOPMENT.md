@@ -30,6 +30,9 @@ speed the new model logs at start-up.
 
 ### Restarting after a change
 
+Stop the bot with `stop.bat`, Ctrl+C or `/shutdown` rather than by ending the
+process: a clean stop is what makes it show as offline in Discord.
+
 Nothing is reloaded while the bot runs: every code or settings change needs a
 restart. `channel-rules.toml` is the one exception and is re-read at each
 routine read.
@@ -46,6 +49,7 @@ line `Applied N channel rule(s)` if one is in progress.
 
 ```
 start.bat                 starts the bot in its own window
+stop.bat                  asks the running bot to stop cleanly
 settings.toml             default tuning, safe to commit (see "Settings")
 .env.example              the keys .env needs, with no values
 requirements.txt
@@ -57,6 +61,7 @@ DEVELOPMENT.md            this file
 src/
   bot.py                  the Bot class: start-up, which channels count, the model lock
   settings.py             reads settings.toml and settings.local.toml
+  stop.py                 what stop.bat runs: leaves a stop request and waits for the bot to take it
   sharing.py              private answers with a "Show everyone" button, kept for /reveal
   cogs/                   everything that touches Discord; one file per feature
     roleplay.py           replying in a scene, and the /rp commands
@@ -86,6 +91,7 @@ src/
     llm.py                the model backends, and the speed tracker (Pace)
     llama_server.py       starting and stopping llama-server.exe
     keep_awake.py         asking Windows not to sleep while the bot runs
+    host_events.py        notice from Windows of the window closing and of sleep and wake
 
 bench/
   probe_runtime.py        speed of one runtime with one model
@@ -118,6 +124,7 @@ of it is ever committed.
 | `state/players.json` | Names of the people who post, for stripping player tags | `Collation._save_players` |
 | `state/rules-applied.json` | The channel rules already applied, to spot changes | `Collation.apply_rule_changes` |
 | `state/after-scan.json` | Jobs queued to run after the next read | `Collation._after_scan_tasks` |
+| `state/stop-request` | Left by `stop.bat`; the bot removes it and stops | `src/stop.py`, `Bot._watch_for_stop_request` |
 | `state/rebuild/` | A canon rebuild in progress, built aside from the live sheets | `Collation.rebuild_canon` |
 | `state/channels.json` | Per-channel reply mode, length and pinned character | `DocsStore.save_channel` |
 | `state/voices.json` | Which character each recent bot message was spoken as | `DocsStore.record_voice` |
@@ -275,6 +282,7 @@ apart from the plain one.
 | Where the bot's own status lines go | `Bot.notice_channel`, `Collation._notice` |
 | The start-up checks and their messages | `Bot._check_access`, `Bot._warm_up` |
 | The model backend, or adding one | `ChatBackend` and its two implementations in `services/llm.py`; chosen in `Bot._start_llm` |
+| Stopping, and showing as offline | `Bot.close` and `Bot._shut_down` (the order matters: look offline, stop the model, close the connection last); `Bot._show_online` and `_show_offline`; `watch` in `services/host_events.py` calls them when the window closes or the PC sleeps and wakes |
 | Keeping the PC awake | `hold` and `release` in `services/keep_awake.py`; called from `Bot.setup_hook` and `Bot.close` |
 | How llama-server is launched | `LlamaServerConfig.command` in `services/llama_server.py` |
 | Corrections to notes | `rp/notes.py`; each command there records an undo step with `_remember` |

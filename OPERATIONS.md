@@ -46,25 +46,45 @@ bot stops. To let the PC sleep on its timer even with the bot running, set
 
 ## Stop safely
 
-Any of these is safe:
+Any of these is a clean stop:
 
 - Press **Ctrl+C once** in the bot's window and wait for "The bot has stopped."
 - Run **`/shutdown`** in Discord (owner only). Use this when you are not at
   the PC.
+- Double-click **`stop.bat`** in the project folder. Use this from a script,
+  or when the bot's window is not to hand.
+- Close the bot's window, log off, or shut the PC down. Windows gives the bot
+  a few seconds, which is enough.
 
 The bot saves its place after every batch of messages, so stopping never
 loses anything already read. At most, the batch in progress (a minute or two
-of work) is done again next time. The model server stops with the bot.
+of work) is done again next time. The model server stops with the bot. The
+log ends with `The bot has stopped cleanly`.
 
-Closing the window or ending the process also works and is nearly as safe:
-the model server is still stopped automatically. The one thing a hard kill
-can interrupt is a file being written at that instant. Sheets are copied to
+Ending the process from Task Manager is not a clean stop. Nothing is lost,
+and the model server is still stopped automatically, but see the next
+section for what it does to the bot's status. The one thing a hard kill can
+interrupt is a file being written at that instant. Sheets are copied to
 `_superseded/` before every bulk change, so that is recoverable.
 
 If the bot is stopped while a queued job (see "Edited or deleted messages"
 below) is running, the job carries on the next time the bot finishes a read.
 A rebuild keeps a record of the channels it has finished and does not redo
 them.
+
+## Online and offline in Discord
+
+The bot shows as online only while it can answer:
+
+- After any clean stop it shows as offline at once.
+- If the PC is put to sleep, it shows as offline just before, and as online
+  again when the PC wakes and the connection is back.
+- If the process is ended from Task Manager, or the PC loses power or its
+  network, the bot has no chance to say so. Discord goes on showing it as
+  online until it notices the silence, which can take a minute or more.
+
+So a bot that looks online but does not answer has most likely been cut off
+abruptly a moment ago, or is busy: check the window or `logs/bot.log`.
 
 ## Keeping it up to date
 
