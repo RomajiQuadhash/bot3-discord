@@ -24,7 +24,7 @@ from rp.collate import (
     parse_sheet,
     render_sheet,
 )
-from rp.docs import DocsStore, slugify
+from rp.docs import DocsStore, alias_key, read_aliases, slugify
 
 NOTE_SECTIONS = (OWNER_NOTES, CANON_NOTES, OBSERVED)
 WORLD_PREFIX = "world:"
@@ -402,7 +402,7 @@ def merge_sheets(docs: DocsStore, source: str, into: str) -> int | None:
     target, title = target_path(docs, into)
     if not source_path.exists() or source_path == target:
         return None
-    _, theirs = parse_sheet(source_path.read_text(encoding="utf-8"))
+    source_title, theirs = parse_sheet(source_path.read_text(encoding="utf-8"))
     existing_title, sections = parse_sheet(target.read_text(encoding="utf-8")) if target.exists() else ("", {})
     moved = 0
     for section, body in theirs.items():
@@ -417,9 +417,16 @@ def merge_sheets(docs: DocsStore, source: str, into: str) -> int | None:
     aside.mkdir(parents=True, exist_ok=True)
     source_path.rename(aside / source_path.name)
     # Remember the merge, so the old name is filed under the kept sheet from now on.
+    # It is kept as written, since the name is also shown to the model as one
+    # the character answers to. Names merged into the old sheet earlier follow it.
     aliases_path = docs.root / "state" / "aliases.json"
-    aliases = json.loads(aliases_path.read_text(encoding="utf-8")) if aliases_path.exists() else {}
-    aliases[" ".join(source.split()).lower()] = existing_title or title
+    old_name, kept = source_title or " ".join(source.split()), existing_title or title
+    aliases = {
+        name: (kept if alias_key(sheet) == alias_key(old_name) else sheet)
+        for name, sheet in read_aliases(docs.root).items()
+        if alias_key(name) not in (alias_key(old_name), alias_key(kept))
+    }
+    aliases[old_name] = kept
     aliases_path.write_text(json.dumps(aliases, indent=2, ensure_ascii=False), encoding="utf-8")
     _log(docs, "merge", source=source, into=into, notes=moved)
     return moved

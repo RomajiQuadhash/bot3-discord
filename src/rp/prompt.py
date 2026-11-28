@@ -59,11 +59,13 @@ def build_system_prompt(
     scene_world: str = "",
     scene_world_notes: str = "",
     worlds: list[str] | None = None,
+    also_known: dict[str, list[str]] | None = None,
 ) -> str:
     """Everything that stays the same from turn to turn, so the server can cache it.
 
     `cast` maps each character the bot may voice in this scene to their sheet
-    ('' when nothing is recorded).
+    ('' when nothing is recorded). `also_known` lists other names a character
+    answers to.
     """
     parts = [
         "You are the roleplay partner on a Discord server. You give voice to the "
@@ -92,7 +94,10 @@ def build_system_prompt(
     if cast:
         parts.append("## Characters you can voice")
         for name, sheet in cast.items():
-            parts.append(f"### {name}\n{_embed(sheet) or NO_SHEET.format(name=name)}")
+            others = (also_known or {}).get(name)
+            # One character under several names: say so, or the model treats them as two people.
+            known_as = f"Also goes by: {', '.join(others)}. This is the same person.\n" if others else ""
+            parts.append(f"### {name}\n{known_as}{_embed(sheet) or NO_SHEET.format(name=name)}")
     else:
         parts.append(
             "## Characters you can voice\nNo recorded character is in this scene yet. "

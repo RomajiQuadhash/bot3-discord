@@ -70,7 +70,7 @@ class Roleplay(commands.GroupCog, name="rp"):
             return True
         if self._replied_character(message):
             return True
-        names = self.docs.character_names() + ([pinned] if pinned else [])
+        names = self.docs.character_names() + list(self.docs.other_names()) + ([pinned] if pinned else [])
         if any(mention_position(name, message.content) >= 0 for name in names):
             return True
         since = self._since_bot.get(message.channel.id)
@@ -156,6 +156,8 @@ class Roleplay(commands.GroupCog, name="rp"):
         async with contextlib.AsyncExitStack() as held:
             history = await self._scene_history(channel)
             mentioned, replied_to = self._trigger.pop(channel.id, (False, ""))
+            # Names the owner merged into a sheet still reach that character.
+            also = self.docs.other_names()
             casting = decide(
                 history,
                 self.docs.character_names(),
@@ -165,6 +167,7 @@ class Roleplay(commands.GroupCog, name="rp"):
                 replied_to=replied_to,
                 sticky_messages=rp.sticky_messages,
                 max_cast=rp.max_cast,
+                also=also,
             )
             # Sync the cheap counter with what the scene actually shows.
             bot_turns = [n for n, m in enumerate(history) if m.is_bot]
@@ -192,6 +195,7 @@ class Roleplay(commands.GroupCog, name="rp"):
                 scene_world,
                 self.docs.world_notes(scene_world, rp.world_chars),
                 self.docs.world_names(),
+                {name: [old for old, sheet in also.items() if sheet == name] for name in cast},
             )
             partner_texts = [m.text for m in history if not m.is_bot]
             # Plan once to see the prompt, ask how much can be written in the

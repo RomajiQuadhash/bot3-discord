@@ -20,8 +20,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from rp.cast import find_mentions, fold, mention_position, same_character, same_name
-from rp.docs import DocsStore, slugify
+from rp.cast import find_characters, fold, mention_position, same_character, same_name
+from rp.docs import DocsStore, alias_key, other_names, read_aliases, slugify
 from rp.rules import Rule
 from services.llm import ChatBackend, GenParams
 
@@ -417,16 +417,33 @@ class Collator:
         """Map a name onto an existing sheet when it clearly means the same character."""
         name = " ".join(name.split())
         # A name the owner merged into another sheet keeps going to that sheet.
-        aliases_path = self.log_root / "state" / "aliases.json"
-        aliases = json.loads(aliases_path.read_text(encoding="utf-8")) if aliases_path.exists() else {}
-        if aliases.get(name.lower()):
-            return aliases[name.lower()]
+        aliases = {alias_key(old): sheet for old, sheet in read_aliases(self.log_root).items()}
+
+        def merged(name: str) -> str | None:
+            # Follow A -> B -> C, for a sheet that was itself merged on later.
+            seen, target = set(), aliases.get(alias_key(name))
+            while target and alias_key(target) in aliases and alias_key(target) not in seen:
+                seen.add(alias_key(target))
+                target = aliases[alias_key(target)]
+            return target
+
+        if merged(name):
+            return merged(name)
         if self.cfg.ignore_name_tags:
             # "Rook (pat)" is Rook: the tag names the player, not the character.
             name = base_name(name, self.players())
-            if aliases.get(name.lower()):
-                return aliases[name.lower()]
+            if merged(name):
+                return merged(name)
         return match_sheet(name, self.docs.character_names()) or name
+
+    def other_names(self) -> dict[str, str]:
+        """Merged-away names that still mean a character here: {old name: sheet}."""
+        return other_names(self.log_root, self.docs.character_names())
+
+    def _names_them(self, name: str, note: str, also: dict[str, str]) -> bool:
+        """Whether a note names this character, by their own name or one merged into it."""
+        mine = [name, *(old for old, sheet in also.items() if sheet == name)]
+        return any(mention_position(n, note) >= 0 for n in mine)
 
     def players(self) -> set[str]:
         """Names of the people who post on the server, as collected while reading."""
@@ -762,6 +779,7 @@ class Collator:
         opens with the name of a different character who has a sheet.
         """
         names = self.docs.character_names()
+        also = self.other_names()
         moved = 0
         for name in names:
             path = self.docs.root / "characters" / f"{slugify(name)}.md"
@@ -773,8 +791,8 @@ class Collator:
             for section in (CANON_NOTES, OBSERVED):
                 keep = []
                 for note in _bullets(sections.get(section, "")):
-                    opener = find_mentions(others, note[:60])
-                    about_self = mention_position(name, note) >= 0
+                    opener = find_characters(others, note[:60], also)
+                    about_self = self._names_them(name, note, also)
                     if opener and opener[0][0] <= 4 and not about_self:
                         subject = opener[0][1]
                         target = self.docs.root / "characters" / f"{slugify(subject)}.md"
@@ -799,16 +817,17 @@ class Collator:
         if not path.exists():
             return 0
         title, sections = parse_sheet(path.read_text(encoding="utf-8"))
+        also = self.other_names()
         doubtful = [
             (section, note)
             for section in (CANON_NOTES, OBSERVED)
             for note in _bullets(sections.get(section, ""))
-            if mention_position(name, note) < 0
+            if not self._names_them(name, note, also)
         ]
         if not doubtful:
             return 0
         others = [n for n in self.docs.character_names() if n != name]
-        offered = [n for _, n in find_mentions(others, " ".join(note for _, note in doubtful))][:12]
+        offered = [n for _, n in find_characters(others, " ".join(note for _, note in doubtful), also)][:12]
         about = " ".join(sections.get(CANON_TEXT, "").split())[:400]
         content = (
             f"Filed under: {name}\n"

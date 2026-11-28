@@ -17,12 +17,41 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
+from rp.cast import same_character
+
 
 def slugify(name: str) -> str:
     # A sign is part of a name: "+2" and "-2" must not land in the same file.
     text = name.lower().replace("+", " plus ")
     text = re.sub(r"(?<![a-z0-9])-(?=\d)", " minus ", text)
     return re.sub(r"[^a-z0-9]+", "-", text).strip("-") or "unnamed"
+
+
+def alias_key(name: str) -> str:
+    return " ".join(name.split()).lower()
+
+
+def read_aliases(root: Path) -> dict[str, str]:
+    """Names the owner merged into another sheet: {old name: the sheet it now means}."""
+    path = root / "state" / "aliases.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def other_names(root: Path, sheets: list[str]) -> dict[str, str]:
+    """Old names that now mean one of these sheets: {old name: sheet}.
+
+    These are names the owner merged away, such as what a character is called
+    in one particular place. A name that only adds a player's tag or a surname
+    to the sheet's own ("Rook (pat)" for Rook) is left out, because the sheet's
+    own name already answers to it.
+    """
+    by_key = {alias_key(sheet): sheet for sheet in sheets}
+    found = {}
+    for old, target in read_aliases(root).items():
+        sheet = by_key.get(alias_key(target))
+        if sheet and alias_key(old) not in by_key and not same_character(old, sheet):
+            found[old] = sheet
+    return found
 
 
 @dataclass
@@ -67,6 +96,10 @@ class DocsStore:
 
     def world_names(self) -> list[str]:
         return self._titles("worlds")
+
+    def other_names(self) -> dict[str, str]:
+        """Merged-away names that still mean one of the characters: {old name: sheet}."""
+        return other_names(self.root, self.character_names())
 
     def world_notes(self, name: str, limit: int | None = None) -> str:
         """Notes about one world, or '' when there are none."""

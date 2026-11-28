@@ -115,7 +115,7 @@ permission, or to be the configured owner.
 | `/notes move <name> <number> <to>` | Moves a note that is really about someone else. It lands under "Owner's notes" on the other sheet. |
 | `/notes add <name> <text>` | Adds a fact in your own words under "Owner's notes". |
 | `/notes duplicates` | Lists sheets that look like the same character but that the bot did not merge itself, mostly where one name is a shorter form of the other and more than one sheet could fit. Nothing is merged; it is a list for you to judge. |
-| `/notes merge <source> <into>` | Folds a duplicate sheet into the one to keep. The old name is filed under the kept sheet from then on. |
+| `/notes merge <source> <into>` | Folds a duplicate sheet into the one to keep. The old name means the kept character from then on: new notes under it are filed there, someone addressing the old name in roleplay reaches that character, and the model is told the character also goes by it. Use it too for one character who is known by a different name in one place. |
 | `/notes rebuild` | Re-reads the description channels from scratch (see above). |
 
 For a world's notes instead of a character's, give the name as

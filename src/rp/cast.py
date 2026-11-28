@@ -106,6 +106,19 @@ def find_mentions(names: list[str], text: str) -> list[tuple[int, str]]:
     return sorted(mentions)
 
 
+def find_characters(names: list[str], text: str, also: dict[str, str] | None = None) -> list[tuple[int, str]]:
+    """find_mentions, counting a character's other names as that character.
+
+    `also` maps other names (ones the owner merged into a sheet) onto the
+    character they mean.
+    """
+    also = {old: name for old, name in (also or {}).items() if name in names}
+    first: dict[str, int] = {}
+    for position, name in find_mentions([*names, *also], text):
+        first.setdefault(also.get(name, name), position)
+    return sorted((position, name) for name, position in first.items())
+
+
 @dataclass(frozen=True)
 class Casting:
     reply: bool
@@ -125,8 +138,12 @@ def decide(
     replied_to: str = "",
     sticky_messages: int = 2,
     max_cast: int = 4,
+    also: dict[str, str] | None = None,
 ) -> Casting:
     """`history` is a list of rp.prompt.SceneMessage, oldest first.
+
+    `also` maps a character's other names onto the name of their sheet, so
+    that being addressed by an old or local name still reaches them.
 
     respond modes: "off" never replies; "addressed" replies when the bot is
     mentioned, replied to, or one of its characters is named; "conversational"
@@ -135,8 +152,16 @@ def decide(
     """
     players = list(dict.fromkeys(m.author for m in history if not m.is_bot))
 
+    also = also or {}
+
     def free(name: str) -> bool:
-        return not any(same_character(name, p) for p in players)
+        # A person posting under one of a character's other names is playing them too.
+        mine = [name, *(old for old, sheet in also.items() if sheet == name)]
+        return not any(same_character(n, p) for n in mine for p in players)
+
+    def sheet_name(name: str) -> str:
+        """The sheet a name means, when it is one of a character's other names."""
+        return next((sheet for old, sheet in also.items() if same_name(old, name)), name)
 
     def silent(reason: str) -> Casting:
         return Casting(False, "", [], players, reason)
@@ -147,14 +172,15 @@ def decide(
 
     names = list(dict.fromkeys([*( [pinned] if pinned else [] ), *known_characters]))
     available = [n for n in names if free(n)]
-    addressed = find_mentions(available, trigger.text)
+    addressed = find_characters(available, trigger.text, also)
+    replied_to = sheet_name(replied_to) if replied_to else ""
 
     # Out-of-character asides are left alone unless the bot itself is mentioned.
     if _OOC.match(trigger.text) and not mentioned and respond != "always":
         return silent("out-of-character message")
 
     bot_turns = [i for i, m in enumerate(history) if m.is_bot]
-    last_voice = history[bot_turns[-1]].author if bot_turns else ""
+    last_voice = sheet_name(history[bot_turns[-1]].author) if bot_turns else ""
     since_bot = len(history) - 1 - bot_turns[-1] if bot_turns else None
     # An exchange continues only with the person the bot was answering, so a
     # bystander's remark right after the bot speaks does not draw a reply.
@@ -188,8 +214,8 @@ def decide(
     # The cast: the lead, anyone else named just now, then characters already
     # part of the scene (voiced by the bot earlier, or named in recent messages).
     scene_text = " ".join(m.text for m in history if not m.is_bot)
-    earlier_voices = [history[i].author for i in reversed(bot_turns)]
-    in_scene = [n for _, n in find_mentions(available, scene_text)]
+    earlier_voices = [sheet_name(history[i].author) for i in reversed(bot_turns)]
+    in_scene = [n for _, n in find_characters(available, scene_text, also)]
     cast: list[str] = []
     for name in [lead, *(n for _, n in addressed), *earlier_voices, *in_scene]:
         if name and name != NARRATOR and free(name) and not any(same_name(name, c) for c in cast):
