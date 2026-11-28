@@ -109,6 +109,24 @@ class Notes(commands.GroupCog, name="notes"):
         )
         await i.response.send_message(f"-# {reply}"[:1900], ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
+    @app_commands.command(description="List sheets that look like the same character, for merging.")
+    async def duplicates(self, i: Interaction) -> None:
+        if await self._denied(i):
+            return
+        pairs = notes.find_duplicates(self.docs)
+        if not pairs:
+            await i.response.send_message("-# No likely duplicates found.", ephemeral=True)
+            return
+        lines = [f"{len(pairs)} likely duplicates. Nothing has been merged. To merge one, run "
+                 "`/notes merge` with the second name as source and the first as into.\n"]
+        lines += [f"- keep **{keep}**, fold in **{dup}** ({why})" for keep, dup, why in pairs]
+        text = "\n".join(lines)
+        if len(text) <= 1900:
+            await i.response.send_message(text, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+        else:
+            file = discord.File(io.BytesIO(text.encode("utf-8")), filename="duplicates.md")
+            await i.response.send_message("-# The list is attached.", file=file, ephemeral=True)
+
     @app_commands.command(description="Re-read the description channels from scratch, e.g. after editing them.")
     async def rebuild(self, i: Interaction) -> None:
         if await self._denied(i):

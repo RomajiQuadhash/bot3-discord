@@ -15,7 +15,11 @@ Double-click `start.bat` in the project folder, or from a terminal there:
 .venv\Scripts\python.exe src\bot.py
 ```
 
-Leave the window open; the bot runs in it. A healthy start logs, in order:
+Leave the window open; the bot runs in it. Everything it logs is also kept
+in `logs/bot.log` in the docs folder, so the history survives closing the
+window. The log holds counts, timings and errors, never message text.
+
+A healthy start logs, in order:
 
 1. `Model ready in …s`, then `Model writes at … tokens/s`.
 2. `Synced … application commands` and `Bot is ready!`.
@@ -45,7 +49,8 @@ can interrupt is a file being written at that instant. Sheets are copied to
 `_superseded/` before every bulk change, so that is recoverable.
 
 If the bot is stopped while a queued job (see "Rebuild" below) is running,
-the job starts over the next time the bot finishes a read.
+the job carries on the next time the bot finishes a read. A rebuild keeps a
+record of the channels it has finished and does not redo them.
 
 ## Keeping it up to date
 
@@ -106,6 +111,7 @@ permission, or to be the configured owner.
 | `/notes edit <name> <number> <text>` | Rewords a note that is nearly right, for example one in the wrong tense. Your wording replaces the bot's and is kept under "Owner's notes"; the old wording does not come back. |
 | `/notes move <name> <number> <to>` | Moves a note that is really about someone else. It lands under "Owner's notes" on the other sheet. |
 | `/notes add <name> <text>` | Adds a fact in your own words under "Owner's notes". |
+| `/notes duplicates` | Lists sheets that look like the same character: names that differ only by accents, by a bracketed or trailing tag such as a username, or where one is a shorter form of the other. Nothing is merged; it is a list for you to judge. |
 | `/notes merge <source> <into>` | Folds a duplicate sheet into the one to keep. The old name is filed under the kept sheet from then on. |
 | `/notes rebuild` | Re-reads the description channels from scratch (see above). |
 
