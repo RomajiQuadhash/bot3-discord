@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import logging.handlers
 import sys
 from pathlib import Path
 
@@ -22,6 +23,7 @@ class Bot(commands.Bot):
     def __init__(self) -> None:
         self._setup_logging()
         self.settings = load_settings()
+        self._log_to_file()
         self.bot_name = config("NAME", default="bot3")
         self.dev_id = config("DEV_ID", cast=int)
         self.guild_id = config("GUILD_ID", cast=int)
@@ -135,6 +137,19 @@ class Bot(commands.Bot):
         )
         self.logger = logging.getLogger(__name__)
         coloredlogs.install(level="INFO", logger=self.logger)
+
+    def _log_to_file(self) -> None:
+        """Keep a copy of the log in the docs folder, whatever window the bot runs in.
+
+        The log holds counts, timings and errors, never message text.
+        """
+        folder = resolve_path(self.settings.paths.docs_dir) / "logs"
+        folder.mkdir(parents=True, exist_ok=True)
+        handler = logging.handlers.RotatingFileHandler(
+            folder / "bot.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8"
+        )
+        handler.setFormatter(logging.Formatter("%(asctime)s %(name)s %(levelname)s %(message)s"))
+        logging.getLogger().addHandler(handler)
 
     async def setup_hook(self) -> None:
         await self._start_llm()
