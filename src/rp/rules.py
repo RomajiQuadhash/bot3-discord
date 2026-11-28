@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import tomllib
+import unicodedata
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -18,8 +20,10 @@ logger = logging.getLogger(__name__)
 TEMPLATE = '''\
 # Rules for particular channels. The bot re-reads a channel when its rule changes.
 #
-# Each section is a channel (or thread) name exactly as Discord shows it,
-# without the #. A rule on a channel also covers the threads inside it.
+# Each section is the name of a channel, a thread or a channel group, as
+# Discord shows it. Capitals, spaces, punctuation and emoji do not matter. A
+# rule on a channel covers the threads inside it, and a rule on a channel
+# group covers every channel in the group.
 #
 #   character_prefix = "Alternate-"
 #       Every character named in this channel is an alternate version of that
@@ -47,6 +51,17 @@ TEMPLATE = '''\
 # character_prefix = "Alternate-"
 # note = "Talk here is about the alternate versions of the characters."
 '''
+
+
+def normalise(name: str) -> str:
+    """A channel name reduced to its letters and digits, so small differences do not matter.
+
+    "#Side Stories", "side_stories" and an emoji-prefixed "side-stories" all
+    come out as "side-stories".
+    """
+    plain = unicodedata.normalize("NFKD", name or "")
+    plain = "".join(ch for ch in plain if not unicodedata.combining(ch)).lower()
+    return "-".join(re.findall(r"[a-z0-9]+", plain))
 
 
 @dataclass(frozen=True)
@@ -89,14 +104,19 @@ class ChannelRules:
             unknown = set(body) - allowed
             if unknown:
                 logger.warning("channel-rules.toml: ignoring unknown setting(s) %s", ", ".join(sorted(unknown)))
-            rules[name.strip().lstrip("#").lower()] = Rule(**{k: v for k, v in body.items() if k in allowed})
+            rules[normalise(name)] = Rule(**{k: v for k, v in body.items() if k in allowed})
         return rules
 
     @staticmethod
     def lookup(rules: dict[str, Rule], *names: str) -> Rule:
-        """The rule for a source: its own name first, then its parent channel's."""
+        """The rule for a source: its own name first, then its parent channel's, then its group's."""
         for name in names:
-            rule = rules.get((name or "").lower())
+            rule = rules.get(normalise(name))
             if rule:
                 return rule
         return Rule()
+
+    @staticmethod
+    def matched(rules: dict[str, Rule], *names: str) -> str:
+        """Which rule name applies to a source, or '' if none does."""
+        return next((normalise(n) for n in names if normalise(n) in rules), "")
