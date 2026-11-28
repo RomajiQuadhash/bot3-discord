@@ -51,7 +51,8 @@ DM_INTRO = (
     "starts with (( or // is out of character, and I leave it alone."
 )
 # The typed commands a direct message understands, in place of slash commands.
-DM_COMMANDS = ("help", "world", "pin", "unpin", "length", "status")
+DM_COMMANDS = ("help", "start", "world", "pin", "unpin", "length", "status")
+MAX_OPENING = 1500
 # How a switch between roleplay and out-of-character talk is acknowledged in a
 # channel: a reaction on the message that made it, which adds no noise.
 MODE_REACTIONS = {"rp": "\N{PERFORMING ARTS}", "ooc": "\N{SPEECH BALLOON}"}
@@ -162,10 +163,13 @@ class Roleplay(commands.GroupCog, name="rp"):
         prefix = self.cfg.dm.command_prefix
         settings = self.docs.channel(channel.id)
         worlds = self.docs.world_names()
+        if name == "start":
+            return "New scene. I will answer your opening." if arg else "New scene. Your next message opens it."
         if name == "help":
             marker = self.cfg.rp.scene_break
             return (
-                f"Commands here: `{prefix}world <name>` sets the world this scene is in (`{prefix}world none` "
+                f"Commands here: `{prefix}start <opening>` begins a new scene and I answer the opening "
+                f"(`{prefix}start` alone, and your next message opens it); `{prefix}world <name>` sets the world this scene is in (`{prefix}world none` "
                 f"clears it, `{prefix}world` lists them); `{prefix}pin <character>` makes me speak as one "
                 f"character and `{prefix}unpin` lets me choose again; `{prefix}length auto, brief, short, medium "
                 f"or long`; `{prefix}status` shows the current setup."
@@ -219,6 +223,30 @@ class Roleplay(commands.GroupCog, name="rp"):
         mode = "out of character (paused)" if settings.mode == "ooc" else "in character"
         return f"Length: {settings.length} | {who} | {where} | {mode} | {level}"
 
+    # --- starting a scene ---------------------------------------------------------
+    def _begin_scene(self, channel, by: str, opening: str, after: int) -> None:
+        """Start a new scene after a given message, and answer its opening if it has one.
+
+        Nothing said before that message belongs to the new scene. The channel
+        is put back in character. With an opening, the bot answers it at once,
+        choosing who speaks from what it says. Without one, the next message
+        from a person opens the scene and is answered whatever it says.
+        """
+        opening = opening.strip()[:MAX_OPENING]
+        settings = self.docs.channel(channel.id)
+        settings.mode = "rp"
+        settings.scene_after, settings.scene_opening, settings.scene_by = after, opening, by
+        settings.scene_open = not opening
+        self.docs.save_channel(channel.id, settings)
+        self._since_bot.pop(channel.id, None)
+        if opening:
+            # An opening is addressed to the bot by its nature.
+            self._trigger[channel.id] = (True, "")
+            waiting = self._waiting.pop(channel.id, None)
+            if waiting and not waiting.done():
+                waiting.cancel()
+            self._waiting[channel.id] = asyncio.create_task(self._reply_soon(channel))
+
     # --- in and out of character ------------------------------------------------
     async def _switch_mode(self, message: discord.Message) -> tuple[bool, bool]:
         """Handle the toggle marker and say whether this message should go on to get a reply.
@@ -258,9 +286,11 @@ class Roleplay(commands.GroupCog, name="rp"):
         command = self._dm_command(message.content or "")
         if command:
             # Answered in small print, which keeps it out of the scene.
-            await channel.send(
+            sent = await channel.send(
                 f"-# {self._run_dm_command(channel, *command)}"[:1900], allowed_mentions=discord.AllowedMentions.none()
             )
+            if command[0] == "start":
+                self._begin_scene(channel, message.author.display_name, command[1], sent.id)
             return
         if not message.content:
             return
@@ -279,6 +309,11 @@ class Roleplay(commands.GroupCog, name="rp"):
             if not spoken_before:
                 prefix = self.cfg.dm.command_prefix
                 await channel.send(DM_INTRO + (f" `{prefix}help` lists a few commands." if prefix else ""))
+        settings = self.docs.channel(channel.id)
+        if settings.scene_open:
+            # This is the first line of a scene started without an opening.
+            settings.scene_open = False
+            self.docs.save_channel(channel.id, settings)
         waiting = self._waiting.pop(channel.id, None)
         if waiting and not waiting.done():
             waiting.cancel()
@@ -303,7 +338,13 @@ class Roleplay(commands.GroupCog, name="rp"):
             return
         channel_id = message.channel.id
         settings = self.docs.channel(channel_id)
-        look = self._worth_a_look(message, settings.respond, settings.character)
+        # The first message after a scene was started without an opening is
+        # the opening: it is answered whether or not it names anyone.
+        opens_scene = settings.scene_open
+        if opens_scene:
+            settings.scene_open = False
+            self.docs.save_channel(channel_id, settings)
+        look = opens_scene or self._worth_a_look(message, settings.respond, settings.character)
         if channel_id in self._since_bot:
             self._since_bot[channel_id] += 1
         if not look:
@@ -311,7 +352,7 @@ class Roleplay(commands.GroupCog, name="rp"):
 
         mentioned, replied = self._trigger.get(channel_id, (False, ""))
         self._trigger[channel_id] = (
-            mentioned or self.bot.user in message.mentions,
+            mentioned or opens_scene or self.bot.user in message.mentions,
             self._replied_character(message) or replied,
         )
         # Debounce: proxy tools delete and repost messages, and players often
@@ -353,11 +394,16 @@ class Roleplay(commands.GroupCog, name="rp"):
         private = isinstance(channel, discord.DMChannel)
         # The channel's mode now. Walking back, each toggle marker means the
         # messages before it were in the other mode.
-        mode = self.docs.channel(channel.id).mode
+        settings = self.docs.channel(channel.id)
+        mode = settings.mode
         latest_ooc: bool | None = None  # set by the newest message from a person
         history: list[SceneMessage] = []
+        from_the_start = False  # read back as far as a scene begun with the start command
 
         async for msg in channel.history(limit=rp.history_messages):
+            if settings.scene_after and msg.id <= settings.scene_after:
+                from_the_start = True
+                break
             if not msg.content:
                 continue
             if msg.author.id == self.bot.user.id:
@@ -403,6 +449,11 @@ class Roleplay(commands.GroupCog, name="rp"):
             if latest_ooc is None:
                 latest_ooc = False
 
+        if from_the_start and settings.scene_opening and mode == "rp":
+            # The opening the scene was started with is its first line.
+            history.append(SceneMessage(settings.scene_by or "Narrator", settings.scene_opening, False))
+            if latest_ooc is None:
+                latest_ooc = False
         history.reverse()
         return history, bool(latest_ooc)
 
@@ -469,6 +520,12 @@ class Roleplay(commands.GroupCog, name="rp"):
                 self.docs.world_names(),
                 {name: [old for old, sheet in also.items() if sheet == name] for name in cast},
                 general_audience=not open_here and self.cfg.content.general_audience_elsewhere,
+                # Characters a person is writing: their notes, briefly, so the
+                # scene's other characters can react to who they are.
+                played={
+                    name: content.visible(self.docs.character_sheet(name), open_here)[: rp.other_sheet_chars]
+                    for name in list(casting.written or {})[:2]
+                },
             )
             partner_texts = [m.text for m in history if not m.is_bot]
             # Plan once to see the prompt, ask how much can be written in the
@@ -589,6 +646,34 @@ class Roleplay(commands.GroupCog, name="rp"):
         settings.respond = mode.value
         self.docs.save_channel(i.channel_id, settings)
         await i.response.send_message(f"-# Reply mode set to **{mode.value}**.")
+
+    @app_commands.command(name="start", description="Start a new scene here. Give an opening and I answer it.")
+    @app_commands.describe(opening="How the scene opens. Leave empty and the next message here opens it instead.")
+    async def start(self, i: Interaction, opening: str = "") -> None:
+        if not self._in_scope(i.channel):
+            await i.response.send_message("-# This channel is not set up for roleplay.", ephemeral=True)
+            return
+        settings = self.docs.channel(i.channel_id)
+        if settings.respond == "off":
+            # Starting a scene turns replies on, which is a moderator's call
+            # where they have been turned off.
+            if not self._may_configure(i):
+                await i.response.send_message(
+                    "-# Replies are turned off in this channel. A moderator can turn them on with `/rp respond`, "
+                    "or start the scene.", ephemeral=True)
+                return
+            settings.respond = "conversational"
+            self.docs.save_channel(i.channel_id, settings)
+        opening = " ".join(opening.split())[:MAX_OPENING]
+        # Small print, so the notice itself is not read as part of the scene.
+        # The opening is kept with the channel's settings and given to the
+        # model as the scene's first line.
+        notice = f"-# New scene, started by {i.user.display_name}." + (
+            f"\n{opening}" if opening else " The next message here opens it."
+        )
+        await i.response.send_message(notice[:2000], allowed_mentions=discord.AllowedMentions.none())
+        sent = await i.original_response()
+        self._begin_scene(i.channel, i.user.display_name, opening, sent.id)
 
     @app_commands.command(name="content", description="Lift or re-enable the restriction on restricted notes in this channel.")
     @app_commands.choices(mode=CONTENT_CHOICES)

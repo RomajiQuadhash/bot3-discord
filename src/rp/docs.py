@@ -70,6 +70,13 @@ class ChannelSettings:
     # "rp", or "ooc" while the channel has been switched to out-of-character
     # talk with the toggle marker. See rp.ooc.
     mode: str = "rp"
+    # A scene begun with the start command: the message it began after, the
+    # opening it was given and by whom, and whether it is still waiting for
+    # its first line (when no opening was given).
+    scene_after: int = 0
+    scene_opening: str = ""
+    scene_by: str = ""
+    scene_open: bool = False
 
 
 class DocsStore:

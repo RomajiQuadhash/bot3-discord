@@ -212,8 +212,10 @@ All in `cogs/roleplay.py` unless marked.
    reply, then calls `_reply`.
 4. `_reply` reads the scene with `_scene_history` and asks `decide` in
    `rp/cast.py` whether to speak and as whom. That decision uses no model.
-   `_scene_history` is also where a scene break (`rp.scene_break`), or a
-   return from out-of-character talk, cuts the scene short, and where typed
+   `_scene_history` is also where a scene break (`rp.scene_break`), a scene
+   begun with the start command (`Roleplay._begin_scene`, kept in the
+   channel's settings), or a return from out-of-character talk cuts the
+   scene short, and where typed
    commands and out-of-character messages are left out of it. The rules for
    what is out of character are in `rp/ooc.py`; `Roleplay._switch_mode`
    handles the marker that pauses and resumes the roleplay, and keeps the
@@ -291,6 +293,7 @@ need adjusting for a new server, and it lives in few places:
 |---|---|
 | Is this the same sheet? Strict: only a title may differ | `same_name` in `rp/cast.py` |
 | Might a person be playing this character? Loose | `same_character` in `rp/cast.py` |
+| Is a person writing this character, rather than speaking to them? | `narrates` in `rp/cast.py`; `decide` collects them as `Casting.written` and keeps the bot off them |
 | Which characters does this text name? | `find_mentions`, `find_characters` in `rp/cast.py` |
 | What is the name without the player's tag? | `base_name` in `rp/collate.py` |
 | Which existing sheet does a new name belong to? | `match_sheet`, then `Collator._resolve_name` in `rp/collate.py` |

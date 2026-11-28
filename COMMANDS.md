@@ -18,6 +18,13 @@ tells it which one: it reads the recent messages and works it out.
   else's remark in between does not draw a reply.
 - **It never plays your character.** Any character a person is playing in
   the scene is off limits, including ones posted through a character proxy.
+- **Writing a character makes them yours.** If you write what a character
+  does ("Rook walks to the door", `*Rook sighs*`, `Rook: Not today.`), the
+  bot takes it that you are playing them, even if it has notes on them. It
+  will not speak for them, and answers as someone else in the scene or as a
+  narrator. Speaking *to* a character ("Rook, are you there?") is what makes
+  the bot answer as them. A character the bot is already voicing in the
+  scene stays the bot's.
 - **Out-of-character lines are left alone.** A message gets no reply, and is
   kept out of the scene, if it starts with `((`, `[[`, `//` or `ooc`, or if
   the whole message is inside one pair of brackets, `(like this)`.
@@ -32,6 +39,11 @@ tells it which one: it reads the recent messages and works it out.
 - **A character it has no notes on can still appear.** It improvises from
   the name, the setting and the scene, and may bring in a minor character or
   a narrator when the scene calls for one.
+- **Start a scene with `/rp start`.** Give it an opening and the bot answers
+  it straight away, choosing who speaks from what the opening says. Leave
+  the opening out and the next message in the channel opens the scene, and
+  is answered even if it names nobody. Either way the earlier scene is put
+  aside and the channel is back in character.
 - **Start a new scene with `-|-`.** A message that begins with `-|-` tells
   the bot to disregard everything said before it. Whatever follows on the
   same message opens the new scene. Use it when a scene ends, so the old one
@@ -62,6 +74,7 @@ privately by sending it a direct message.
   | Type | What it does |
   |---|---|
   | `!help` | Lists these. |
+  | `!start [opening]` | Starts a new scene. With an opening the bot answers it; without, your next message opens the scene. |
   | `!world <name>` | Sets the world this private scene is in, so the bot uses that world's notes. `!world` alone lists the worlds, and `!world none` clears it. |
   | `!pin <character>` | Makes the bot speak as that one character. |
   | `!unpin` | Lets it choose the speaker from the scene again. |
@@ -124,6 +137,7 @@ Every answer is private: only you see it, until you choose to share it (see
 | `/help` | A short list of the commands, and a link to this page. |
 | `/discuss <question>` | Answers a question about the world or a character from the bot's notes, in plain prose. Not roleplay. Expect to wait up to a minute. |
 | `/reveal` | Posts the last private answer the bot gave you in the channel, for everyone. |
+| `/rp start [opening]` | Starts a new scene in this channel (see "Roleplaying with it" above). Where replies have been turned off, only a moderator can start one. |
 | `/rp status` | Whether the bot roleplays in this channel, how it is set up here, whether the roleplay is paused, and whether restricted notes are used here. Works in any channel. |
 | `/rp characters` | The characters it has notes on. |
 | `/version` | The bot's current version and what changed in it. |

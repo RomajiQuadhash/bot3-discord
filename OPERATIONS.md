@@ -277,6 +277,12 @@ shows which way round it is, and one more `---` puts it right.
 
 Setting either marker to an empty string turns that feature off.
 
+`/rp start` (and `!start` in a direct message) does the same job as a scene
+break without relying on a marker: it records where the new scene begins
+and what its opening was, with the channel's settings, puts the channel
+back in character, and turns replies on if a moderator runs it where they
+were off.
+
 A single message is out of character, and gets no reply, if it starts with
 `((`, `[[`, `//` or `ooc`, or sits wholly inside one pair of brackets.
 

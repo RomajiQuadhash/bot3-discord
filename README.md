@@ -192,7 +192,9 @@ behaves like a chat partner that knows the cast:
   of its own invention or a narrator.
 - Any character a person is playing in the scene is off limits, even if the
   bot has a sheet for them. Posts made through character-proxy webhooks count
-  as people.
+  as people, and so does writing what a character does: naming a character
+  is not the same as speaking to them, and the bot answers as someone else
+  or as a narrator.
 - Each reply carries the speaker's name in bold above it (`rp.name_tag`).
 
 This step uses no extra model call. `/rp pin` remains for the rare scene where
