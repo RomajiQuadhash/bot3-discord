@@ -9,6 +9,7 @@ when it cannot name a speaker, the model picks one from the cast it is given.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 NARRATOR = "Narrator"
@@ -24,9 +25,15 @@ _TITLES = {
 _OOC = re.compile(r"\s*(\(\(|\[\[|//|ooc\b)", re.IGNORECASE)
 
 
+def fold(text: str) -> str:
+    """Lower-case and strip accents, so "Zoë" and "Zoe" compare as the same name."""
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
+
+
 def _words(name: str) -> list[str]:
     # A hyphenated name is one word: "Robo-Ada" is not "Ada".
-    return re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", name.lower())
+    return re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", fold(name))
 
 
 def same_name(a: str, b: str) -> bool:
