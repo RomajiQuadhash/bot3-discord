@@ -35,7 +35,8 @@ and rebuilt around local roleplay.
   survive a rebuild. See [COMMANDS.md](COMMANDS.md#correcting-its-notes).
 - **Showing what it has understood.** Ask it a question in plain words and
   it answers out of character from its notes, and says when they do not
-  cover something. See [COMMANDS.md](COMMANDS.md#asking-it-about-the-world).
+  cover something. Tell it what was wrong and it proposes the changes to the
+  notes behind that answer. See [COMMANDS.md](COMMANDS.md#asking-it-about-the-world).
 - **Characters it knows little about.** A name and a scene are enough: it
   improvises, accepts whatever strange thing is dropped into the scene, and
   stays consistent with what has been said.

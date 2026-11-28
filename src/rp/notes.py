@@ -194,13 +194,22 @@ def _remember(docs: DocsStore, step: dict) -> None:
 
 
 def undo(docs: DocsStore) -> str | None:
-    """Reverse the most recent remove, move, edit or add. Returns what was done, or None."""
+    """Reverse the most recent remove, move, edit, add or correction. Returns what was done, or None."""
     store = docs.root / "state" / "undo.json"
     steps = _load(store, [])
     if not steps:
         return None
     step = steps.pop()
     store.write_text(json.dumps(steps, ensure_ascii=False), encoding="utf-8")
+    if step["action"] == "batch":
+        # Several changes made as one correction come back together, last first.
+        for part in reversed(step["steps"]):
+            _undo_step(docs, part)
+        return f"Reversed a correction of {len(step['steps'])} note(s)."
+    return _undo_step(docs, step)
+
+
+def _undo_step(docs: DocsStore, step: dict) -> str:
     path = docs.root / step["file"]
     title = path.stem.replace("-", " ").title()
     action = step["action"]
@@ -318,6 +327,50 @@ def add_note(docs: DocsStore, name: str, text: str) -> None:
     file = _key(docs, path)
     _log(docs, "add", file=file, note=text)
     _remember(docs, {"action": "add", "file": file, "text": text})
+
+
+def apply_changes(docs: DocsStore, changes: list[dict], reason: str = "") -> list[dict]:
+    """Apply several corrections found by text rather than by number. Returns those applied.
+
+    Each change is {"kind": "reword" | "remove", "file", "section", "old", "new"}
+    or {"kind": "add", "about", "new"}. A note that is no longer where it was
+    is skipped. The whole lot is one step for undo.
+    """
+    done, steps = [], []
+    for change in changes:
+        if change["kind"] == "add":
+            path, title = target_path(docs, change["about"])
+            _put(path, title, OWNER_NOTES, change["new"])
+            file = _key(docs, path)
+            _log(docs, "add", file=file, note=change["new"])
+            steps.append({"action": "add", "file": file, "text": change["new"]})
+            done.append(change)
+            continue
+        path = docs.root / change["file"]
+        file, section, old = change["file"], change["section"], change["old"]
+        index = _take(path, section, old)
+        if index is None:
+            continue
+        if change["kind"] == "remove":
+            _reject(docs, file, section, old, reason)
+            _log(docs, "remove", file=file, note=old, reason=reason)
+            steps.append({"action": "remove", "file": file, "items": [{"section": section, "text": old, "index": index}]})
+        else:
+            new = change["new"]
+            title = path.stem.replace("-", " ").title()
+            if section == OWNER_NOTES:
+                _put(path, title, OWNER_NOTES, new, index)
+            else:
+                # As with /notes edit: the bot's wording is kept from returning,
+                # and the corrected one goes with the owner's notes.
+                _reject(docs, file, section, old, f"reworded as: {new}")
+                _put(path, title, OWNER_NOTES, new)
+            _log(docs, "edit", file=file, old=old, new=new)
+            steps.append({"action": "edit", "file": file, "section": section, "old": old, "new": new, "index": index})
+        done.append(change)
+    if steps:
+        _remember(docs, {"action": "batch", "file": steps[0]["file"], "steps": steps})
+    return done
 
 
 # --- bringing back an earlier removal -----------------------------------------

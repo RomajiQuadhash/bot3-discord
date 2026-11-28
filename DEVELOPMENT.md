@@ -64,6 +64,7 @@ src/
     notes.py              the /notes commands
     guide.py              posting the digest of notes, and /guide
     discuss.py            /discuss
+    correct.py            /correct
     reveal.py             /reveal
     help.py               /help
     version.py            /version and /add-version
@@ -76,6 +77,7 @@ src/
     collate.py            turning messages into notes (Collator), and the sheet format
     notes.py              corrections: remove, move, edit, undo, restore, merge
     discuss.py            looking up the notes that bear on a question
+    correct.py            turning "that answer is wrong" into changes to those notes
     rules.py              channel-rules.toml
     versions.py           the version history and release notes
     progress.py           the progress page for a long read
@@ -161,6 +163,7 @@ There is no list to add a new file to.
 | `/guide` | `cogs/guide.py` | `Guide.guide` |
 | `/version`, `/add-version` | `cogs/version.py` | `Version.version`, `Version.add_version`; the box for longer notes is `NotesForm`; storage is `rp/versions.py` |
 | `/discuss` | `cogs/discuss.py` | `Discuss.discuss`; the lookup is `gather` and the wording is `INSTRUCTIONS`, both in `rp/discuss.py` |
+| `/correct` | `cogs/correct.py` | `Correct.correct` and the `ApplyView` buttons; the wording, the JSON schema and the checks on the model's proposal (`read_changes`) are in `rp/correct.py`; `apply_changes` in `rp/notes.py` makes the changes |
 | `/reveal` | `cogs/reveal.py` | `Reveal.reveal`; the button and the remembered answers are in `sharing.py` |
 | `/shutdown` | `cogs/admin.py` | `Admin.shutdown` |
 
@@ -204,7 +207,12 @@ All in `cogs/roleplay.py` unless marked.
 A question asked with `/discuss` takes a shorter path through the same
 model: `gather` in `rp/discuss.py` picks the notes without a model call,
 `build_messages` there wraps them in `INSTRUCTIONS`, and `Discuss.discuss`
-takes the model the same way a reply does. Anything the bot posts publicly
+takes the model the same way a reply does. `gather` also returns the exact
+notes it showed the model (`Found.notes`, each with its file and section).
+`/discuss` keeps those for the person who asked, which is how `/correct` can
+go back to them: the model is asked which of those notes a correction
+changes, `read_changes` drops anything that does not check out, and nothing
+is written until a person approves it. Anything the bot posts publicly
 on its own account, such as a shared answer, begins with a small-print line
 (`-# `); `_scene_history` skips those, so they never enter a scene.
 

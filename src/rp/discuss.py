@@ -35,10 +35,21 @@ _ASKING = {
 }
 
 
+@dataclass(frozen=True)
+class Note:
+    """One note, and where it is kept, so it can be found again to correct it."""
+
+    source: str  # as shown to people: a character's name, "world X" or "the setting"
+    file: str  # path inside the docs folder
+    section: str  # "" for a paragraph of a description, which is not a note that can be edited
+    text: str
+
+
 @dataclass
 class Found:
     text: str  # the notes, laid out for the prompt
     sources: list[str] = field(default_factory=list)  # what was drawn on, for the answer's footer
+    notes: list[Note] = field(default_factory=list)  # every single note the model was shown
 
 
 def _stem(word: str) -> str:
@@ -70,25 +81,30 @@ def _world_named(name: str, question: str) -> bool:
     return bool(re.search(rf"(?<![\w+-]){re.escape(name)}(?!\w)", question, re.IGNORECASE))
 
 
-def _units(docs: DocsStore) -> list[tuple[str, str]]:
-    """Every note on file as (where it is from, the note)."""
+def _file_units(docs: DocsStore, source: str, path) -> list[Note]:
+    """Every note in one file, and each paragraph of its description."""
+    if not path.exists():
+        return []
+    file = path.relative_to(docs.root).as_posix()
     units = []
+    _, sections = parse_sheet(path.read_text(encoding="utf-8", errors="replace"))
+    for section, body in sections.items():
+        if section == WORLDS:
+            continue
+        units += [Note(source, file, section, note) for note in _bullets(body)]
+        if section == CANON_TEXT:
+            # A description is prose: search it a paragraph at a time.
+            prose = "\n".join(line for line in body.splitlines() if not line.startswith("- "))
+            units += [Note(source, file, "", " ".join(p.split())[:500]) for p in re.split(r"\n\s*\n", prose) if p.strip()]
+    return units
+
+
+def _units(docs: DocsStore) -> list[Note]:
+    """Every note on file."""
     files = [("the setting", docs.root / "world.md")]
     files += [(f"world {name}", docs.root / "worlds" / f"{slugify(name)}.md") for name in docs.world_names()]
     files += [(name, docs.root / "characters" / f"{slugify(name)}.md") for name in docs.character_names()]
-    for source, path in files:
-        if not path.exists():
-            continue
-        _, sections = parse_sheet(path.read_text(encoding="utf-8", errors="replace"))
-        for section, body in sections.items():
-            if section == WORLDS:
-                continue
-            units += [(source, note) for note in _bullets(body)]
-            if section == CANON_TEXT:
-                # A description is prose: search it a paragraph at a time.
-                prose = "\n".join(line for line in body.splitlines() if not line.startswith("- "))
-                units += [(source, " ".join(p.split())[:500]) for p in re.split(r"\n\s*\n", prose) if p.strip()]
-    return units
+    return [unit for source, path in files for unit in _file_units(docs, source, path)]
 
 
 def gather(docs: DocsStore, question: str, limit_chars: int = 6000, scene_world: str = "") -> Found:
@@ -100,7 +116,12 @@ def gather(docs: DocsStore, question: str, limit_chars: int = 6000, scene_world:
     """
     parts: list[str] = []
     sources: list[str] = []
+    shown: list[Note] = []
     room = limit_chars
+
+    def shown_from(source: str, path, body: str) -> None:
+        # Only the notes that survived the cut to size were seen by the model.
+        shown.extend(n for n in _file_units(docs, source, path) if n.section and n.text in body)
 
     def add(heading: str, body: str) -> None:
         nonlocal room
@@ -118,47 +139,53 @@ def gather(docs: DocsStore, question: str, limit_chars: int = 6000, scene_world:
         share = max(int(limit_chars * 0.55) // len(named), 400)
         also = [old for old, sheet in docs.other_names().items() if sheet == name]
         known_as = f"Also goes by: {', '.join(also)}.\n" if also else ""
-        add(f"Character: {name}", known_as + _body(docs.character_sheet(name), min(share, max(room, 0))))
+        body = _body(docs.character_sheet(name), min(share, max(room, 0)))
+        add(f"Character: {name}", known_as + body)
         sources.append(name)
+        shown_from(name, docs.root / "characters" / f"{slugify(name)}.md", body)
 
     worlds = [w for w in docs.world_names() if _world_named(w, question)]
     if not worlds and scene_world and docs.world_notes(scene_world):
         worlds = [scene_world]
     for world in worlds[:2]:
         if room > 300:
-            add(f"World: {world}", _body(docs.world_notes(world), min(int(limit_chars * 0.2), room)))
+            body = _body(docs.world_notes(world), min(int(limit_chars * 0.2), room))
+            add(f"World: {world}", body)
             sources.append(f"world {world}")
+            shown_from(f"world {world}", docs.root / "worlds" / f"{slugify(world)}.md", body)
 
     # Single notes from anywhere, ranked by the words they share with the
     # question. A word found in few notes says more than one found in many.
     wanted = _terms(question)
-    units = [(source, note, _terms(note)) for source, note in _units(docs)]
+    units = [(unit, _terms(unit.text)) for unit in _units(docs)]
     seen_in: dict[str, int] = {}
-    for _, _, words in units:
+    for _, words in units:
         for word in words & wanted:
             seen_in[word] = seen_in.get(word, 0) + 1
     covered = set(sources)
     ranked = sorted(
         (
-            (sum(1 / math.sqrt(seen_in[w]) for w in words & wanted), source, note)
-            for source, note, words in units
-            if source not in covered and words & wanted
+            (sum(1 / math.sqrt(seen_in[w]) for w in words & wanted), unit)
+            for unit, words in units
+            if unit.source not in covered and words & wanted
         ),
         key=lambda item: -item[0],
     )
     lines: list[str] = []
-    for _, source, note in ranked[:40]:
-        line = f"- [{source}] {note}"
+    for _, unit in ranked[:40]:
+        line = f"- [{unit.source}] {unit.text}"
         if len(line) + 1 > room - 40:
             break
         if line not in lines:
             lines.append(line)
             room -= len(line) + 1
-            if source not in sources:
-                sources.append(source)
+            if unit.section:
+                shown.append(unit)
+            if unit.source not in sources:
+                sources.append(unit.source)
     if lines:
         parts.append("## Other notes that may bear on the question\n" + "\n".join(lines))
-    return Found("\n\n".join(parts), sources)
+    return Found("\n\n".join(parts), sources, shown)
 
 
 def build_messages(question: str, found: Found, max_words: int = 150) -> list[dict[str, str]]:
@@ -175,4 +202,4 @@ def footer(found: Found, limit: int = 8) -> str:
         return "Nothing on file matched the question; this is from the setting's premise alone."
     shown = ", ".join(found.sources[:limit])
     more = f" and {len(found.sources) - limit} more" if len(found.sources) > limit else ""
-    return f"From the bot's notes on: {shown}{more}. It can be wrong; the notes are its own reading of the server."
+    return f"From the bot's notes on: {shown}{more}. If it is wrong, a moderator can fix the notes behind it with `/correct`."

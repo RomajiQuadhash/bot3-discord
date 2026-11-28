@@ -7,6 +7,7 @@ from discord import Interaction, app_commands
 from discord.ext import commands
 
 import sharing
+from rp import correct
 from rp.discuss import build_messages, footer, gather
 from rp.docs import DocsStore
 from rp.length import trim_to_sentence
@@ -74,6 +75,8 @@ class Discuss(commands.Cog):
         room = sharing.LIMIT - len(question) - len(footer(found)) - 30
         text = f"**Q:** {question}\n{answer[:room]}\n-# {footer(found)}"
         await sharing.send_private(self.bot, i, text, "/discuss", followup=True)
+        # Kept so that /correct can go back to the very notes this answer used.
+        correct.remember(self.bot, i.user.id, correct.Discussion(question, answer, found.notes, found.sources))
 
         speed = f"{result.tokens_per_second:.1f} tok/s" if result.tokens_per_second else "n/a"
         # Only the bot's own writing goes in the output file, never the question.

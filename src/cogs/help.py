@@ -17,6 +17,7 @@ Answers are private. **Show everyone** under an answer, or `/reveal` for the las
 
 **With the Manage Messages permission**
 `/rp respond`, `/rp length`, `/rp pin`, `/rp unpin`: how it behaves in this channel.
+`/correct` after a `/discuss`: say what was wrong, and it proposes the changes to the notes behind that answer.
 `/notes show`, then `/notes remove`, `edit`, `move`, `add`, `undo`, `restore`: correct what it has on file.
 `/notes duplicates` and `/notes merge`: one character filed under two names.
 `/collate` reads new messages now. `/notes rebuild` re-reads the descriptions. `/guide` posts the guide.

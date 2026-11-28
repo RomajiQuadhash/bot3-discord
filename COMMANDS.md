@@ -78,7 +78,7 @@ under the answer lists what it drew on.
 
 It answers only from its notes. Those are its own reading of the server, so
 an answer can be wrong in the same way a note can be, and a moderator can
-correct the note behind it. Naming the character or world you mean gets a
+correct the notes behind it with `/correct`. Naming the character or world you mean gets a
 better answer than describing them.
 
 ### Sharing an answer
@@ -109,6 +109,32 @@ Each of these applies to the channel it is run in.
 | `/rp length <length>` | How long its replies are. `auto` matches the scene; `brief`, `short`, `medium` and `long` fix it. |
 | `/rp pin <character>` | Makes it speak as that one character here, whatever the scene suggests. |
 | `/rp unpin` | Goes back to choosing the speaker from the scene. |
+
+### Correcting an answer
+
+`/correct Rook has a key as well, and it is Rook who fears deep water, not Wren.`
+
+Run it after a `/discuss` whose answer was wrong, and say in a sentence or
+two what was wrong and what is right. The bot goes back to the very notes
+that answer was built from and proposes the smallest set of changes: notes to
+reword, notes to remove, and anything new to add. Nothing is changed until
+you press **Apply**; **Cancel** leaves the notes alone.
+
+- A corrected sentence about a different character is filed on that
+  character's sheet, not left where the wrong one was.
+- Applied changes are remembered like any other correction: the wrong
+  wording will not be filed again, and yours outranks what the bot gathered.
+- `/notes undo` reverses the whole correction in one step.
+- It works on your own last `/discuss`, which the bot remembers until it is
+  restarted. Ask again afterwards to see the difference.
+- The proposal comes from the model, so read it. If it has the wrong idea,
+  cancel and word the correction more plainly, or use the `/notes` commands
+  below to change a note directly.
+
+A fact that came from a character's description rather than from a note
+cannot be reworded this way, because descriptions are copied from the
+server. The correction is added as a note of yours instead, and those
+outrank the description.
 
 ### Correcting its notes
 
