@@ -63,7 +63,9 @@ a person is playing him.
 
 Developed and measured on one PC: an Intel Arc A380 (6 GB) that also drives
 the display, 32 GB of RAM, Windows 11, llama.cpp's Vulkan build, and
-the MN-12B-Mag-Mell-R1 model at Q4_K_M with an 8,192-token context.
+the MN-12B-Mag-Mell-R1 model at Q4_K_M (`MN-12B-Mag-Mell-R1-Q4_K_M.gguf` from
+[bartowski/MN-12B-Mag-Mell-R1-GGUF](https://huggingface.co/bartowski/MN-12B-Mag-Mell-R1-GGUF))
+with an 8,192-token context.
 
 | Where the model runs | Writing | Reading the prompt |
 |---|---|---|
