@@ -33,6 +33,9 @@ and rebuilt around local roleplay.
 - **Notes you can correct from Discord.** Remove, reword, move or merge what
   it has on file, with undo. Your corrections outrank what it gathered and
   survive a rebuild. See [COMMANDS.md](COMMANDS.md#correcting-its-notes).
+- **Showing what it has understood.** Ask it a question in plain words and
+  it answers out of character from its notes, and says when they do not
+  cover something. See [COMMANDS.md](COMMANDS.md#asking-it-about-the-world).
 - **Characters it knows little about.** A name and a scene are enough: it
   improvises, accepts whatever strange thing is dropped into the scene, and
   stays consistent with what has been said.
@@ -268,9 +271,11 @@ posts when enough has changed to be worth reading.
 | [OPERATIONS.md](OPERATIONS.md) | Whoever runs the bot | Starting, stopping safely, keeping its notes current, troubleshooting |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Whoever changes it | Where things are in the code and the docs folder, and how to add to them |
 
-In brief: `/rp` sets how the bot behaves in a channel, `/notes` corrects what
-it has on file, `/collate` reads new messages now, `/version` shows what
-changed, and `/help` lists them all.
+In brief: `/discuss` answers a plain question from the bot's notes, out of
+character; `/rp` sets how the bot behaves in a channel; `/notes` corrects
+what it has on file; `/collate` reads new messages now; `/version` shows
+what changed; and `/help` lists them all. Answers are private, with a button
+to show everyone.
 
 ## Reply length and the time budget
 

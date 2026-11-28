@@ -149,6 +149,14 @@ in that channel. Without one, those lines go to the first roleplay channel.
 The bot needs View Channel and Send Messages there; the start-up log says
 whether it can reach it.
 
+## Who may ask it questions
+
+`/discuss` answers from the bot's notes, and by default anyone on the server
+can use it. The notes can draw on channels that not every member can see. If
+that matters on your server, set `discuss.who = "moderators"` in
+`settings.local.toml` and restart. The same section sets how much of the
+notes the model is given and how long an answer may be.
+
 ## If something looks wrong
 
 | What you see | What to do |

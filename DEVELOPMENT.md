@@ -57,11 +57,14 @@ DEVELOPMENT.md            this file
 src/
   bot.py                  the Bot class: start-up, which channels count, the model lock
   settings.py             reads settings.toml and settings.local.toml
+  sharing.py              private answers with a "Show everyone" button, kept for /reveal
   cogs/                   everything that touches Discord; one file per feature
     roleplay.py           replying in a scene, and the /rp commands
     collation.py          reading the server into notes, and /collate
     notes.py              the /notes commands
     guide.py              posting the digest of notes, and /guide
+    discuss.py            /discuss
+    reveal.py             /reveal
     help.py               /help
     version.py            /version and /add-version
     admin.py              /shutdown
@@ -72,6 +75,7 @@ src/
     docs.py               reading the docs folder (DocsStore)
     collate.py            turning messages into notes (Collator), and the sheet format
     notes.py              corrections: remove, move, edit, undo, restore, merge
+    discuss.py            looking up the notes that bear on a question
     rules.py              channel-rules.toml
     versions.py           the version history and release notes
     progress.py           the progress page for a long read
@@ -156,6 +160,8 @@ There is no list to add a new file to.
 | `/collate` | `cogs/collation.py` | `Collation.collate` |
 | `/guide` | `cogs/guide.py` | `Guide.guide` |
 | `/version`, `/add-version` | `cogs/version.py` | `Version.version`, `Version.add_version`; the box for longer notes is `NotesForm`; storage is `rp/versions.py` |
+| `/discuss` | `cogs/discuss.py` | `Discuss.discuss`; the lookup is `gather` and the wording is `INSTRUCTIONS`, both in `rp/discuss.py` |
+| `/reveal` | `cogs/reveal.py` | `Reveal.reveal`; the button and the remembered answers are in `sharing.py` |
 | `/shutdown` | `cogs/admin.py` | `Admin.shutdown` |
 
 To add a command:
@@ -167,7 +173,9 @@ To add a command:
    `async def setup(bot)` that calls `bot.add_cog`.
 3. Check permission at the top of the method, as the others do (`_denied`,
    or a comparison with `bot.dev_id`). Answer with `ephemeral=True` unless
-   the whole channel should see it.
+   the whole channel should see it. If the answer is something a person
+   might want to show others, send it with `sharing.send_private` instead:
+   it adds the "Show everyone" button and makes `/reveal` work for it.
 4. Restart. The new command appears at once, because registration is per
    server.
 5. Add it to `SUMMARY` in `cogs/help.py` and to COMMANDS.md.
@@ -192,6 +200,13 @@ All in `cogs/roleplay.py` unless marked.
 7. The reply comes back from `bot.llm.chat`. `split_speaker` reads the
    speaker's name off it, and it is posted and recorded with
    `DocsStore.record_voice` and `DocsStore.append_output`.
+
+A question asked with `/discuss` takes a shorter path through the same
+model: `gather` in `rp/discuss.py` picks the notes without a model call,
+`build_messages` there wraps them in `INSTRUCTIONS`, and `Discuss.discuss`
+takes the model the same way a reply does. Anything the bot posts publicly
+on its own account, such as a shared answer, begins with a small-print line
+(`-# `); `_scene_history` skips those, so they never enter a scene.
 
 To change **how it writes**, edit `RULES` in `rp/prompt.py`. To change
 **when it speaks or as whom**, edit `decide` in `rp/cast.py`. To change

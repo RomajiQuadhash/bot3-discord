@@ -11,6 +11,7 @@ SUMMARY = """\
 {guide}
 **In a roleplay channel** it replies when one of its characters is named, when it is mentioned or replied to, and to keep an exchange going. It never speaks for a character a person is playing.
 `/rp status` shows this channel's setup. `/rp characters` lists who it has notes on.
+`/discuss` answers a question about the world or a character from its notes, out of character.
 `/version` shows the bot's version and what changed in it.
 Answers are private. **Show everyone** under an answer, or `/reveal` for the last one, posts it in the channel.
 

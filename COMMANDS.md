@@ -44,21 +44,56 @@ It checks for new messages about every half hour. It does not notice a
 message that was edited or deleted afterwards; a moderator can make it read
 the descriptions again with `/notes rebuild`.
 
+To see what it has understood, ask it. `/discuss` takes a question in plain
+words and answers out of character from its notes, and says so when the
+notes do not cover something. `/rp characters` lists who it has notes on.
+
 If it has something wrong about your character, tell a moderator. They can
-see and correct its notes with the `/notes` commands below. `/rp characters`
-lists who it has notes on.
+see and correct its notes with the `/notes` commands below.
 
 ## Commands for everyone
 
-Every answer is private: only you see it.
+Every answer is private: only you see it, until you choose to share it (see
+"Sharing an answer" below).
 
 | Command | What it does |
 |---|---|
 | `/help` | A short list of the commands, and a link to this page. |
+| `/discuss <question>` | Answers a question about the world or a character from the bot's notes, in plain prose. Not roleplay. Expect to wait up to a minute. |
+| `/reveal` | Posts the last private answer the bot gave you in the channel, for everyone. |
 | `/rp status` | Whether the bot roleplays in this channel, and how it is set up here. |
 | `/rp characters` | The characters it has notes on. |
 | `/version` | The bot's current version and what changed in it. |
 | `/version <number>` | What changed in an earlier version. The box offers the versions on record as you type. |
+
+### Asking it about the world
+
+`/discuss Who keeps the lighthouse, and who else has a key?`
+
+The bot looks through its notes for what bears on the question: the sheet of
+any character you name, the notes on any world you name (or the world of the
+channel you are in), and single notes from anywhere that share the
+question's words. It then explains what those notes say. The small print
+under the answer lists what it drew on.
+
+It answers only from its notes. Those are its own reading of the server, so
+an answer can be wrong in the same way a note can be, and a moderator can
+correct the note behind it. Naming the character or world you mean gets a
+better answer than describing them.
+
+### Sharing an answer
+
+Discord cannot turn a message only you can see into a public one, so the bot
+posts a copy instead. There are two ways:
+
+- **Show everyone**, the button under an answer, shares that answer. It
+  works for about a quarter of an hour after the answer arrives.
+- **`/reveal`** shares the last answer you were given, wherever you run it.
+
+Both work for `/discuss`, `/version`, `/help`, `/rp characters` and
+`/notes show`. The copy says who shared it and which command it came from.
+A long one is posted as an attached file. What the bot remembers for
+`/reveal` is lost when it restarts.
 
 ## Commands for moderators
 

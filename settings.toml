@@ -121,6 +121,21 @@ world_notes_limit = 25
 character_notes_limit = 8
 character_observed_limit = 4
 
+[discuss]
+# /discuss answers a plain question from the bot's notes, out of character.
+# Who may ask: "everyone", or "moderators" (people with Manage Messages).
+# The bot's notes can draw on channels that not every member can see.
+who = "everyone"
+# How much of the notes the model is given, in characters. More is slower:
+# reading this is most of the wait.
+context_chars = 6000
+# Target time for an answer, and the most it may write.
+max_seconds = 60
+max_tokens = 320
+max_words = 150
+# Lower than roleplay: this is meant to report, not to invent.
+temperature = 0.4
+
 [help]
 # The page /help links to: the guide to the commands, written for everyone on
 # the server. If you run your own fork, point this at its copy. Leave empty to
