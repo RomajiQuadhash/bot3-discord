@@ -131,6 +131,7 @@ of it is ever committed.
 | `state/descriptions-held.json` | Descriptions held back because a note taken from them is restricted | `Collator.hold_back_descriptions` |
 | `state/content-reviewed.json` | Fingerprints of the notes the model has already judged for content level | `Collator.review_content_of` |
 | `state/after-scan.json` | Jobs queued to run after the next read | `Collation._after_scan_tasks` |
+| `state/ooc-modes.json` | Whether each roleplay channel was in or out of character where its last read ended | `Collation._in_character` |
 | `state/stop-request` | Left by `stop.bat`; the bot removes it and stops | `src/stop.py`, `Bot._watch_for_stop_request` |
 | `state/rebuild/` | A canon rebuild in progress, built aside from the live sheets | `Collation.rebuild_canon` |
 | `state/channels.json` | Per-channel reply mode, length and pinned character | `DocsStore.save_channel` |
@@ -211,11 +212,12 @@ All in `cogs/roleplay.py` unless marked.
    reply, then calls `_reply`.
 4. `_reply` reads the scene with `_scene_history` and asks `decide` in
    `rp/cast.py` whether to speak and as whom. That decision uses no model.
-   `_scene_history` is also where a scene break (`rp.scene_break`) cuts the
-   scene short, and where typed commands and out-of-character talk are left
-   out of it. The rules for what is out of character are in `rp/ooc.py`;
-   `Roleplay._switch_mode` handles the marker that pauses and resumes the
-   roleplay, and keeps the channel's mode in its settings.
+   `_scene_history` is also where a scene break (`rp.scene_break`), or a
+   return from out-of-character talk, cuts the scene short, and where typed
+   commands and out-of-character messages are left out of it. The rules for
+   what is out of character are in `rp/ooc.py`; `Roleplay._switch_mode`
+   handles the marker that pauses and resumes the roleplay, and keeps the
+   channel's mode in its settings.
 5. It takes the model: `Bot.reply_priority()` tells background note-taking
    to give way, and `Bot.llm_lock` makes sure one request runs at a time.
 6. `build_system_prompt` and `build_messages` in `rp/prompt.py` assemble the
@@ -261,7 +263,9 @@ All in `cogs/collation.py` unless marked.
 2. `run` lists what to read with `_sources` and `_expand` (channels, their
    threads, whole categories), then `_new_messages` fetches what is newer
    than the checkpoint. This is the only place message history is read for
-   note-taking.
+   note-taking. For a roleplay channel it passes them through
+   `_in_character`, which leaves out the out-of-character talk, including
+   the runs of chat that only note-taking guesses at (`collate.ooc_run`).
 3. Each batch goes to `Collator.ingest` in `rp/collate.py`: `extract` asks
    the model for facts as JSON, `_apply_rule` corrects the answer with what
    is certain (the channel's rule, who was actually named), and `_add_facts`

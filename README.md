@@ -184,8 +184,8 @@ behaves like a chat partner that knows the cast:
   to, when one of its characters is named, or when the person it was just
   talking to carries on. A bystander's remark, or a line marked out of
   character (`((...))`, `//`, `ooc`, or wholly in brackets), does not draw a
-  reply. `---` pauses the roleplay for out-of-character talk and resumes it,
-  and `-|-` starts a new scene.
+  reply. `---` pauses the roleplay for out-of-character talk and brings it
+  back in a new scene, and `-|-` starts a new scene without a pause.
 - It answers as whoever was named, or carries on as the character it was
   already voicing. When the scene does not make that clear, the model is given
   the characters present and chooses for itself, including a minor character
@@ -209,7 +209,8 @@ the channels named in `.env` and updates the docs folder:
   batch of messages is about a single character, its text is also kept word
   for word under **Canon description**.
 - `LORE_CHANNEL_IDS` are roleplay channels. Only durable facts are kept, under
-  **Observed in roleplay**, and they never replace canon. The bot's own
+  **Observed in roleplay**, and they never replace canon. Out-of-character
+  talk there is left out. The bot's own
   replies are not used as a source. The channels the bot roleplays in are
   read this way too unless `collate.include_rp_channels` is turned off, so it
   keeps learning from the scenes it takes part in.

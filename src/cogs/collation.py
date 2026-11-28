@@ -33,6 +33,7 @@ from rp.collate import (
     render_sheet,
 )
 from rp import notes as notes_tools
+from rp import ooc
 from rp.content import RESTRICTED_TEXT
 from rp.docs import DocsStore
 from rp.progress import Progress, summary_line
@@ -235,7 +236,50 @@ class Collation(commands.Cog):
             )
         messages.sort(key=lambda m: m.id)
         self._save_players()
+        if kind == "lore":
+            messages = self._in_character(source, messages, last_seen, newest)
         return messages, newest
+
+    def _in_character(
+        self, source, messages: list[SourceMessage], after: int | None, newest: int | None
+    ) -> list[SourceMessage]:
+        """A roleplay channel's messages without the out-of-character talk, which is not for the notes.
+
+        Left out: messages that mark themselves as out of character, whatever
+        was said while the channel was switched out of character with the
+        toggle marker, and runs of messages that read as chat. Whether the
+        channel was in or out of character at the end of this read is kept
+        for the next one, which carries on from there.
+        """
+        rp = self.bot.settings.rp
+        path = self.docs.root / "state" / "ooc-modes.json"
+        modes = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        known = modes.get(str(source.id), {})
+        # Only trust the remembered mode if this read starts where that one ended.
+        mode = known.get("mode", "rp") if after and known.get("upto") == after else "rp"
+        names = [*self.docs.character_names(), *self.docs.other_names()]
+        kept: list[tuple[SourceMessage, bool]] = []
+        for message in messages:
+            switched = ooc.after(message.text, rp.rp_toggle)
+            if switched is not None:
+                mode = "rp" if mode == "ooc" else "ooc"
+                if mode == "rp" and switched:
+                    kept.append((replace(message, text=switched), False))
+                continue
+            if mode == "ooc" or ooc.explicit(message.text):
+                continue
+            opening = ooc.after(message.text, rp.scene_break)
+            if opening is not None:
+                if not opening:
+                    continue
+                message = replace(message, text=opening)
+            # Posts made through a character proxy are in character by nature.
+            kept.append((message, not message.is_proxy and ooc.chat_like(message.text, names)))
+        if newest and (mode != "rp" or str(source.id) in modes):
+            modes[str(source.id)] = {"mode": mode, "upto": newest}
+            path.write_text(json.dumps(modes), encoding="utf-8")
+        chatter = ooc.in_chat_run([reads_as_chat for _, reads_as_chat in kept], self.cfg.ooc_run)
+        return [message for (message, _), dropped in zip(kept, chatter) if not dropped]
 
     def _save_players(self) -> None:
         path = self.docs.root / "state" / "players.json"

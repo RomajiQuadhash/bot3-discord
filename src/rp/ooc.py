@@ -9,12 +9,12 @@ Three things take a message out of the roleplay:
   settings; this module only recognises the marker.
 - It is part of a run of several messages in a row that read as chat.
 
-The last is a guess, made from surface signs, and it is deliberately hard to
-trigger: every message in the run must show a sign of chat and no sign of
-roleplay. Plain narration shows neither, so it never counts towards a run.
-Judging whether a message "makes sense" as roleplay would take a model call
-for every message, which this bot cannot afford: on a single local model it
-would also throw away the cached scene before each reply.
+The first two decide whether the bot replies. The last is a guess, made from
+surface signs, and is used only when taking notes, to keep chatter out of
+them: a wrong guess there costs a note or two, where in a live scene it
+would make the bot fall silent for no visible reason. It is deliberately
+hard to trigger: every message in the run must show a sign of chat and no
+sign of roleplay. Plain narration shows neither, so it never counts.
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ _ACTION = re.compile(r"(\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w))")
 _SPEECH = re.compile(r"[\"“”«»][^\"“”«»\n]{2,}[\"“”«»]")
 # Links, mentions of people or channels, custom emoji, and the shorthand of chat.
 _CHAT = re.compile(
-    r"(https?://|<@[!&]?\d+>|<#\d+>|<a?:\w+:\d+>|"
+    r"(https?://|<@[!&]?\d+>|<#\d+>|<a?:\w+:\d+>|(?<![\w.])[@#]\w+|"
     r"\b(lol|lmao|rofl|brb|gtg|afk|idk|tbh|omg|irl|imo|ngl|haha+|hehe+|xd)\b)",
     re.IGNORECASE,
 )

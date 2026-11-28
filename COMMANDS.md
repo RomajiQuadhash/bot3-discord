@@ -25,14 +25,8 @@ tells it which one: it reads the recent messages and works it out.
   the channel to out-of-character talk: the bot says nothing there, whatever
   is said, until another message begins with `---`. It marks the message
   with a speech bubble when the roleplay pauses and with theatre masks when
-  it resumes. Text after the `---` that resumes it is the first line back in
-  character. The earlier scene is still there when you return.
-- **Chat is noticed without a marker, sometimes.** Three messages in a row
-  that read as chat (links, mentions, "lol", "brb" and the like, with no
-  action, speech or character name in them) are taken as out of character.
-  This is a guess from surface signs and it is cautious: plain narration
-  never counts, and one or two chat lines are still answered. Use `---` or
-  brackets when you want to be sure.
+  it resumes. Coming back starts a new scene: text after that `---` is its
+  first line, and nothing from before the break is carried over.
 - **Each reply starts with the speaker's name in bold**, so you can tell who
   is talking when it voices more than one character.
 - **A character it has no notes on can still appear.** It improvises from
@@ -57,7 +51,8 @@ privately by sending it a direct message.
 - Every message you send is taken as part of the scene, so there is no need
   to name a character each time. Name one to choose who you are talking to.
 - Out-of-character lines work as on the server: brackets around the whole
-  message, `((`, `//` or `ooc` for one line, and `---` to pause and resume.
+  message, `((`, `//` or `ooc` for one line, and `---` to pause, then again
+  to come back in a new scene.
 - A direct message belongs to no world. Any character can be there.
 - Nothing you write there is added to the bot's notes, and the text of its
   replies is not kept in its log.
@@ -103,6 +98,10 @@ notes: a sheet for each character and notes on each world. Descriptions count
 for more than anything it picked up from roleplay. Each group of channels is
 treated as its own world, and a character is expected to find other worlds
 unfamiliar unless their notes say otherwise.
+
+Out-of-character talk in roleplay channels is not taken into its notes:
+lines marked as out of character, anything said while a channel is paused
+with `---`, and stretches of plain chatter.
 
 It checks for new messages about every half hour. It does not notice a
 message that was edited or deleted afterwards; a moderator can make it read

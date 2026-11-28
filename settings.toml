@@ -65,14 +65,10 @@ history_messages = 30
 scene_break = "-|-"
 # A message that begins with this switches the channel between roleplay and
 # out-of-character talk. While a channel is out of character the bot says
-# nothing there and leaves that talk out of the scene; the next message that
-# begins with it switches back. Empty turns this off.
+# nothing there. The next message that begins with it switches back, and
+# starts a new scene: nothing from before the break is carried over. Empty
+# turns this off.
 rp_toggle = "---"
-# Treat this many messages in a row that read as chat (links, mentions, chat
-# shorthand, and no sign of roleplay) as out of character, without anyone
-# having to mark them. 0 turns the guess off; messages that mark themselves
-# as out of character are always recognised.
-ooc_run = 3
 # Seconds to wait after a message before replying, so bursts and proxied
 # (deleted-and-reposted) messages settle first.
 debounce_seconds = 2.0
@@ -98,6 +94,13 @@ other_sheet_chars = 1200
 [collate]
 # Minutes between checks for new messages after the catch-up on wake. 0 = only on wake.
 interval_minutes = 30
+# Out-of-character talk in roleplay channels is not taken into the notes:
+# messages that mark themselves as out of character, and whatever is said
+# while a channel is switched out of character with rp.rp_toggle. Beyond
+# that, this many messages in a row that read as chat (links, mentions, chat
+# shorthand, and no sign of roleplay) are also left out, without anyone
+# having to mark them. 0 turns that guess off. Replies never use the guess.
+ooc_run = 3
 # Post a one-line notice in the roleplay channel when the catch-up read that
 # runs at start-up has finished, but only if it was a big one: at least
 # announce_min_messages messages. Rebuilds and note reviews always post a

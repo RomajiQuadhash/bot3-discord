@@ -259,9 +259,8 @@ message can change the content setting: that stays the server's decision.
 
 ## Scenes, and stepping out of character
 
-Three settings under `[rp]` decide what the bot treats as the scene. All
-work in channels and in direct messages, and none affects what the bot
-learns: note-taking reads every message as before.
+Two settings under `[rp]` decide what the bot treats as the scene. Both
+work in channels and in direct messages.
 
 **`scene_break`** (`-|-`). A message that begins with it starts a new scene.
 The bot reads the recent messages back only as far as that message, so
@@ -270,19 +269,28 @@ if there is any, opens the new scene.
 
 **`rp_toggle`** (`---`). A message that begins with it switches the channel
 between roleplay and out-of-character talk. While a channel is out of
-character the bot says nothing there and leaves that talk out of the scene.
-The switch is remembered across restarts, with the channel's other
-settings. If a `---` is posted while the bot is off, the bot does not see
-it and will be out of step: `/rp status` shows which way round it is, and
-one more `---` puts it right.
-
-**`ooc_run`** (3). Messages that mark themselves as out of character (a
-usual marker at the start, or the whole message in brackets) are always
-recognised. Beyond that, this many messages in a row that read as chat are
-taken as out of character without a marker. The test is deliberately
-cautious and looks only at surface signs; `0` turns it off.
+character the bot says nothing there. The message that switches back also
+starts a new scene, like a scene break. The switch is remembered across
+restarts, with the channel's other settings. If a `---` is posted while the
+bot is off, the bot does not see it and will be out of step: `/rp status`
+shows which way round it is, and one more `---` puts it right.
 
 Setting either marker to an empty string turns that feature off.
+
+A single message is out of character, and gets no reply, if it starts with
+`((`, `[[`, `//` or `ooc`, or sits wholly inside one pair of brackets.
+
+**What this means for the notes.** Out-of-character talk in roleplay
+channels is not learned from: marked messages, and everything between a
+`---` that pauses and the one that resumes. Note-taking also makes one guess
+that replies never make. `collate.ooc_run` (3) messages in a row that read
+as chat, meaning each has a link, a mention or chat shorthand and no action,
+quoted speech or character name, are left out as chatter. A wrong guess
+there costs a note or two; in a live scene it would make the bot go quiet
+for no visible reason, which is why replies do not use it. `0` turns the
+guess off. Description channels are read in full, whatever they contain.
+
+Notes taken before this was added are not revisited.
 
 ## Watching a long read
 

@@ -56,7 +56,7 @@ DM_COMMANDS = ("help", "world", "pin", "unpin", "length", "status")
 # channel: a reaction on the message that made it, which adds no noise.
 MODE_REACTIONS = {"rp": "\N{PERFORMING ARTS}", "ooc": "\N{SPEECH BALLOON}"}
 MODE_LINES = {
-    "rp": "Back in character.",
+    "rp": "Back in character, in a new scene.",
     "ooc": "Out of character: I will stay quiet until a message begins with {marker} again.",
 }
 DM_REFUSAL = (
@@ -172,7 +172,7 @@ class Roleplay(commands.GroupCog, name="rp"):
                 + (f" A message that starts with `{marker}` begins a new scene." if marker else "")
                 + (
                     f" One that starts with `{self.cfg.rp.rp_toggle}` pauses the roleplay for out-of-character talk, "
-                    "and the next one resumes it."
+                    "and the next one resumes it in a new scene."
                     if self.cfg.rp.rp_toggle
                     else ""
                 )
@@ -345,19 +345,17 @@ class Roleplay(commands.GroupCog, name="rp"):
         """The scene as the model should see it, and whether the latest message is out of character.
 
         Read newest first, so reading can stop at the message that began the
-        scene. Left out of the scene: the bot's own notices, typed commands,
-        messages that mark themselves as out of character, stretches where the
-        channel was switched to out-of-character talk, and runs of messages
-        that read as chat.
+        scene: a scene break, or the marker that brought the channel back
+        into character. Left out of the scene: the bot's own notices, typed
+        commands, and messages that mark themselves as out of character.
         """
         rp = self.cfg.rp
         private = isinstance(channel, discord.DMChannel)
-        names = [*self.docs.character_names(), *self.docs.other_names()]
         # The channel's mode now. Walking back, each toggle marker means the
         # messages before it were in the other mode.
         mode = self.docs.channel(channel.id).mode
         latest_ooc: bool | None = None  # set by the newest message from a person
-        kept: list[tuple[SceneMessage, bool]] = []  # (message, reads as chat)
+        history: list[SceneMessage] = []
 
         async for msg in channel.history(limit=rp.history_messages):
             if not msg.content:
@@ -368,22 +366,26 @@ class Roleplay(commands.GroupCog, name="rp"):
                     continue
                 voice, text = self._voice_and_text(msg)
                 # Consecutive chunks of one long reply read as a single turn.
-                kept.append((SceneMessage(voice, text, True), False))
+                history.append(SceneMessage(voice, text, True))
                 continue
             if msg.author.bot and msg.webhook_id is None:
                 continue
             if private and self._dm_command(msg.content):
                 continue  # a typed command is not part of the scene
             text = msg.clean_content
-            resumed = ooc.after(text, rp.rp_toggle)
-            if resumed is not None:
-                # This message made the switch. What follows the marker
-                # belongs to the mode it switched to, which is the newer one.
+            switched = ooc.after(text, rp.rp_toggle)
+            if switched is not None:
+                # This message made a switch, into the mode of everything newer.
                 if latest_ooc is None:
-                    latest_ooc = mode == "ooc" or not resumed
-                if mode == "rp" and resumed:
-                    kept.append((SceneMessage(msg.author.display_name, resumed, False), False))
-                mode = "ooc" if mode == "rp" else "rp"
+                    latest_ooc = mode == "ooc" or not switched
+                if mode == "rp":
+                    # Coming back into character starts a new scene. Whatever
+                    # follows the marker opens it, and nothing from before
+                    # the break belongs to it.
+                    if switched:
+                        history.append(SceneMessage(msg.author.display_name, switched, False))
+                    break
+                mode = "rp"  # older than a pause: the roleplay that was paused
                 continue
             if mode == "ooc" or ooc.explicit(text):
                 if latest_ooc is None:
@@ -391,27 +393,17 @@ class Roleplay(commands.GroupCog, name="rp"):
                 continue
             opening = ooc.after(text, rp.scene_break)
             if opening is not None:
-                # A scene break: whatever follows the marker opens the new
-                # scene, and nothing before this message belongs to it.
+                # A scene break: whatever follows the marker opens the new scene.
                 if latest_ooc is None:
                     latest_ooc = not opening
                 if opening:
-                    kept.append((SceneMessage(msg.author.display_name, opening, False), False))
+                    history.append(SceneMessage(msg.author.display_name, opening, False))
                 break
-            kept.append((SceneMessage(msg.author.display_name, text, False), ooc.chat_like(msg.content, names)))
+            history.append(SceneMessage(msg.author.display_name, text, False))
             if latest_ooc is None:
                 latest_ooc = False
 
-        kept.reverse()
-        # Several messages in a row that read as chat are taken as out of
-        # character. The bot's own turns are not in the way of a run: it does
-        # not speak during one.
-        people = [n for n, (m, _) in enumerate(kept) if not m.is_bot]
-        chatting = ooc.in_chat_run([kept[n][1] for n in people], rp.ooc_run)
-        dropped = {n for n, in_run in zip(people, chatting) if in_run}
-        if people and people[-1] in dropped:
-            latest_ooc = True
-        history = [m for n, (m, _) in enumerate(kept) if n not in dropped]
+        history.reverse()
         return history, bool(latest_ooc)
 
     # --- generating ----------------------------------------------------------
