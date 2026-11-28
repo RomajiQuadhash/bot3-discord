@@ -172,9 +172,15 @@ class Collation(commands.Cog):
                     self.logger.warning(f"Cannot list archived threads: {exc}")
         return [s for s in sources if not self.bot.is_excluded(s)]
 
-    def _rule_for(self, rules: dict[str, Rule], source) -> Rule:
+    @staticmethod
+    def _names_of(source) -> tuple[str, str, str]:
+        """A source's own name, its parent channel's (for a thread) and its channel group's."""
         parent = getattr(source, "parent", None)
-        return ChannelRules.lookup(rules, source.name, parent.name if parent else "")
+        group = getattr(source, "category", None)
+        return source.name, parent.name if parent else "", group.name if group else ""
+
+    def _rule_for(self, rules: dict[str, Rule], source) -> Rule:
+        return ChannelRules.lookup(rules, *self._names_of(source))
 
     async def _new_messages(
         self, source, kind: str, from_start: bool = False
@@ -346,13 +352,14 @@ class Collation(commands.Cog):
             self._backup_sheets()
             self.collator._report(f"\n## Rules applied {time.strftime('%Y-%m-%d %H:%M')}\n")
             reread = removed = moved = 0
+            used: set[str] = set()
             for kind, channel_ids in self._sources().items():
                 for channel_id in channel_ids:
                     for source in await self._expand(channel_id):
-                        parent = getattr(source, "parent", None)
-                        names = {source.name.lower(), parent.name.lower() if parent else ""}
-                        if not names & set(changed):
+                        hit = ChannelRules.matched(changed, *self._names_of(source))
+                        if not hit:
                             continue
+                        used.add(hit)
                         rule = self._rule_for(changed, source)
                         if rule.skip:
                             continue
@@ -389,12 +396,22 @@ class Collation(commands.Cog):
                             )
                         )
 
-            applied = {n: r.fingerprint() for n, r in rules.items()}
+            # A rule that matched nothing is not marked as applied: most likely
+            # its name is slightly off, and it should take effect once corrected
+            # or once a channel by that name appears.
+            unmatched = sorted(set(changed) - used)
+            for name in unmatched:
+                self.logger.warning(
+                    f"Channel rule '{name}' matched no channel, thread or channel group the bot reads"
+                )
+            applied = {n: r.fingerprint() for n, r in rules.items() if n not in unmatched}
             applied_path.write_text(json.dumps(applied, indent=2), encoding="utf-8")
             summary = (
-                f"Applied {len(changed)} channel rule(s): re-read {reread} messages, removed "
+                f"Applied {len(used)} channel rule(s): re-read {reread} messages, removed "
                 f"{removed} misfiled notes and moved {moved}. Details are in tidy-report.md."
             )
+            if unmatched:
+                summary += f" {len(unmatched)} rule(s) matched no channel: {', '.join(unmatched)}."
             self.logger.info(summary)
             return summary
 
