@@ -33,6 +33,9 @@ and rebuilt around local roleplay.
 - **Notes you can correct from Discord.** Remove, reword, move or merge what
   it has on file, with undo. Your corrections outrank what it gathered and
   survive a rebuild. See [COMMANDS.md](COMMANDS.md#correcting-its-notes).
+- **Private scenes.** Optionally, members of the server can roleplay with it
+  in a direct message. Nothing from there reaches the shared notes or the
+  reply log. See [OPERATIONS.md](OPERATIONS.md#roleplay-in-direct-messages).
 - **Material that is not for every channel.** Notes can be restricted, one at
   a time, for a whole channel or world, or by the model's own judgement, and
   are then only used where the server allows: age-restricted channels,

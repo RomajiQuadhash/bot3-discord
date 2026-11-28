@@ -32,6 +32,22 @@ tells it which one: it reads the recent messages and works it out.
 It only roleplays in the channels it has been set up for. `/rp status` says
 whether the channel you are in is one of them.
 
+### In a direct message
+
+If the server's owner has turned it on, you can roleplay with the bot
+privately by sending it a direct message.
+
+- Every message you send is taken as part of the scene, so there is no need
+  to name a character each time. Name one to choose who you are talking to.
+- A message starting with `((`, `[[`, `//` or `ooc` is out of character and
+  gets no reply.
+- A direct message belongs to no world. Any character can be there.
+- Nothing you write there is added to the bot's notes, and the text of its
+  replies is not kept in its log.
+- Commands do not work in direct messages; use them on the server.
+- The bot writes one reply at a time, for everyone, so a busy server makes
+  for a slower private scene and the other way round.
+
 ### Restricted notes
 
 Some of what the bot knows can be marked **restricted**: material the server

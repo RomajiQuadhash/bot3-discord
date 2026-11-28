@@ -10,6 +10,8 @@ import asyncio
 import contextlib
 import logging
 import re
+import time
+from dataclasses import replace
 
 import discord
 from discord import Interaction, app_commands
@@ -17,8 +19,8 @@ from discord.ext import commands
 
 import sharing
 from rp import content
-from rp.cast import NARRATOR, decide, mention_position
-from rp.docs import DocsStore
+from rp.cast import _OOC, NARRATOR, decide, mention_position
+from rp.docs import ChannelSettings, DocsStore
 from rp.length import ORDER, plan_length, trim_to_sentence
 from rp.prompt import (
     SceneMessage,
@@ -43,6 +45,17 @@ CONTENT_CHOICES = [
     app_commands.Choice(name="default: follow the server's setting for this kind of channel", value=content.DEFAULT),
 ]
 DISCORD_LIMIT = 2000
+DM_INTRO = (
+    "-# This is a private roleplay with me. Name a character to talk to them, or just start the "
+    "scene. Nothing said here is added to my notes or kept in my log of replies. A message that "
+    "starts with (( or // is out of character, and I leave it alone."
+)
+DM_REFUSAL = (
+    "-# I am not set up to roleplay with you in direct messages. That is decided by the owner of "
+    "the server I belong to."
+)
+# What the output file holds in place of a reply written in a direct message.
+DM_NOT_RECORDED = "(a reply in a direct message; its text is not recorded)"
 _NAME_HEADER = re.compile(r"\A\*\*(.{1,60}?)\*\*\n")
 
 
@@ -57,6 +70,11 @@ class Roleplay(commands.GroupCog, name="rp"):
         self._since_bot: dict[int, int] = {}
         # How the pending reply in a channel was triggered: (mentioned, replied-to character).
         self._trigger: dict[int, tuple[bool, str]] = {}
+        # Direct messages: who has been checked against the server's members
+        # (and when), who has been told no, and which chats have been greeted.
+        self._dm_checked: dict[int, tuple[bool, float]] = {}
+        self._dm_refused: set[int] = set()
+        self._dm_greeted: set[int] = set()
 
     # --- deciding whether to look closer -------------------------------------
     def _in_scope(self, channel: discord.abc.Messageable) -> bool:
@@ -86,11 +104,73 @@ class Roleplay(commands.GroupCog, name="rp"):
             since is None or since < self.cfg.rp.sticky_messages
         )
 
+    # --- direct messages -------------------------------------------------------
+    def _settings_for(self, channel) -> ChannelSettings:
+        """A channel's saved settings. In a direct message every line is meant for the bot."""
+        settings = self.docs.channel(channel.id)
+        return replace(settings, respond="always") if isinstance(channel, discord.DMChannel) else settings
+
+    async def _dm_partner_ok(self, user) -> bool:
+        """May this person roleplay with the bot in direct messages?"""
+        if not self.cfg.dm.enabled:
+            return False
+        if self.bot.dm_allowed_ids:
+            return user.id in self.bot.dm_allowed_ids
+        if user.id == self.bot.dev_id:
+            return True
+        # Otherwise: anyone who is in the server. Asked of Discord at most
+        # every ten minutes per person.
+        known = self._dm_checked.get(user.id)
+        if known and time.time() - known[1] < 600:
+            return known[0]
+        guild = self.bot.get_guild(self.bot.guild_id)
+        member = False
+        if guild is not None:
+            member = guild.get_member(user.id) is not None
+            if not member:
+                try:
+                    await guild.fetch_member(user.id)
+                    member = True
+                except discord.HTTPException:
+                    member = False
+        self._dm_checked[user.id] = (member, time.time())
+        return member
+
+    async def _on_direct_message(self, message: discord.Message) -> None:
+        channel = message.channel
+        if not isinstance(channel, discord.DMChannel) or message.author.bot or not self.cfg.dm.enabled:
+            return
+        if not await self._dm_partner_ok(message.author):
+            if message.author.id not in self._dm_refused:
+                self._dm_refused.add(message.author.id)
+                await channel.send(DM_REFUSAL)
+            return
+        # Out-of-character asides get no reply, as in a channel.
+        if not message.content or _OOC.match(message.content):
+            return
+        if channel.id not in self._dm_greeted:
+            self._dm_greeted.add(channel.id)
+            # Say how this works the first time, and only then.
+            spoken_before = False
+            async for earlier in channel.history(limit=30):
+                if earlier.author.id == self.bot.user.id:
+                    spoken_before = True
+                    break
+            if not spoken_before:
+                await channel.send(DM_INTRO)
+        waiting = self._waiting.pop(channel.id, None)
+        if waiting and not waiting.done():
+            waiting.cancel()
+        self._waiting[channel.id] = asyncio.create_task(self._reply_soon(channel))
+
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message) -> None:
-        if message.guild is None or message.guild.id != self.bot.guild_id:
-            return
         if message.author.id == self.bot.user.id:
+            return
+        if message.guild is None:
+            await self._on_direct_message(message)
+            return
+        if message.guild.id != self.bot.guild_id:
             return
         # Character-proxy tools post through webhooks; other bots are ignored.
         if message.author.bot and message.webhook_id is None:
@@ -158,7 +238,8 @@ class Roleplay(commands.GroupCog, name="rp"):
 
     # --- generating ----------------------------------------------------------
     async def _reply(self, channel: discord.abc.Messageable) -> None:
-        settings = self.docs.channel(channel.id)
+        settings = self._settings_for(channel)
+        private = isinstance(channel, discord.DMChannel)
         rp = self.cfg.rp
         async with contextlib.AsyncExitStack() as held:
             history = await self._scene_history(channel)
@@ -265,11 +346,15 @@ class Roleplay(commands.GroupCog, name="rp"):
                 f"Reply took {result.seconds:.0f}s, over the {self.cfg.llm.max_seconds}s budget"
             )
         speed = f"{result.tokens_per_second:.1f} tok/s" if result.tokens_per_second else "n/a"
+        # The output file is there for the owner to review the bot's writing. A
+        # direct message is someone's private scene, so only the fact of the
+        # reply and its timings are kept.
         self.docs.append_output(
             speaker,
-            text,
+            DM_NOT_RECORDED if private else text,
             f"{result.model} | cast: {casting.reason} | {plan.mode} | {result.seconds:.1f}s | "
-            f"{speed} | {result.prompt_tokens}+{result.completion_tokens} tok",
+            f"{speed} | {result.prompt_tokens}+{result.completion_tokens} tok"
+            + (" | direct message" if private else ""),
         )
 
     # --- commands ------------------------------------------------------------

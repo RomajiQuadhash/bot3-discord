@@ -230,6 +230,14 @@ is written until a person approves it. Anything the bot posts publicly
 on its own account, such as a shared answer, begins with a small-print line
 (`-# `); `_scene_history` skips those, so they never enter a scene.
 
+A direct message joins the same path at step 3. `Roleplay.on_message` hands
+it to `_on_direct_message`, which checks `dm.enabled` and who is writing
+(`_dm_partner_ok`), greets a new chat once, and schedules the reply. From
+there only two things differ, both in `_reply`: `_settings_for` treats every
+line as addressed to the bot, and the output file gets a placeholder instead
+of the reply's text. Nothing reads direct messages into the notes, because
+note-taking only ever lists the server's channels.
+
 To change **how it writes**, edit `RULES` in `rp/prompt.py`. To change
 **when it speaks or as whom**, edit `decide` in `rp/cast.py`. To change
 **what the model is told about a scene**, edit `build_system_prompt`.
@@ -305,6 +313,7 @@ too. Comparisons between notes ignore the mark (`_content_words` in
 |---|---|
 | Which channels are read, spoken in or excluded | `Bot.__init__` (reads `.env`), `Bot.is_excluded`, `is_open_channel`, `is_rp_channel` |
 | Which world a channel belongs to | `Bot.world_of` |
+| Who may roleplay in direct messages | `Roleplay._dm_partner_ok`; the `dm.enabled` setting and `DM_ALLOWED_IDS` in `.env` |
 | Where the bot's own status lines go | `Bot.notice_channel`, `Collation._notice` |
 | The start-up checks and their messages | `Bot._check_access`, `Bot._warm_up` |
 | The model backend, or adding one | `ChatBackend` and its two implementations in `services/llm.py`; chosen in `Bot._start_llm` |

@@ -204,8 +204,10 @@ only:
 allow_restricted_in = ["threads", "dms"]
 ```
 
-This needs a restart. The bot does not roleplay in direct messages yet, so
-`"dms"` has no effect for now.
+This needs a restart. `"dms"` matters only when roleplay in direct messages
+is turned on (see "Roleplay in direct messages" below). A direct message has
+no moderator and no `/rp content`, so think about who can reach the bot
+there before allowing restricted notes in them.
 
 **One channel at a time.** `/rp content` in Discord lifts the restriction
 for a channel or thread, enforces it there, or goes back to the setting
@@ -221,6 +223,33 @@ it off.
 Notes the bot merged into one when a section grew long lose the record of
 where they came from, so a rule changed later may miss them. `/notes show`
 and `/notes restrict` cover those.
+
+## Roleplay in direct messages
+
+Off by default. To turn it on, in `settings.local.toml`:
+
+```toml
+[dm]
+enabled = true
+```
+
+and restart. The bot then answers people who message it directly.
+
+- **Who:** any member of your server. To limit it to particular people, list
+  their user IDs in `.env` as `DM_ALLOWED_IDS`, separated by commas; then
+  only they get an answer. Anyone else is told once that it is not set up
+  for them, and nothing more.
+- **What the bot knows there:** the same notes as on the server, with no
+  world set. Restricted notes are used only if `"dms"` is in
+  `content.allow_restricted_in`.
+- **What it keeps:** nothing. Direct messages are never read into the notes.
+  The output file records that a reply was written, with its timings, but
+  not the text.
+- **Cost:** the bot writes one reply at a time. Private scenes queue with
+  the server's.
+
+There are no commands in a direct message, so a private scene always uses
+the automatic reply length and chooses its speaker from the scene.
 
 ## Watching a long read
 

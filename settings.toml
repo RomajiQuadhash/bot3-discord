@@ -128,6 +128,14 @@ world_notes_limit = 25
 character_notes_limit = 8
 character_observed_limit = 4
 
+[dm]
+# Roleplay in direct messages. Off by default. When on, the bot answers
+# members of its server who message it directly, or only the people listed in
+# DM_ALLOWED_IDS in .env if that is set. A direct message belongs to no world,
+# is never read into the notes, and the text of its replies is not written to
+# the output file. Slash commands are not available there.
+enabled = false
+
 [content]
 # Notes can be marked restricted: by a channel rule (restricted = true, on a
 # channel, a thread or a whole channel group), or by hand with /notes restrict.

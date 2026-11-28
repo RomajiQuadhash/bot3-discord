@@ -46,6 +46,9 @@ class Bot(commands.Bot):
         lore_setting = config("LORE_CHANNEL_IDS", default="").strip()
         self.lore_everywhere = lore_setting.lower() in ("all", "*")
         self.lore_channel_ids = set() if self.lore_everywhere else self._id_set("LORE_CHANNEL_IDS")
+        # People who may roleplay with the bot in direct messages. Empty means
+        # any member of the server, when direct messages are turned on at all.
+        self.dm_allowed_ids = self._id_set("DM_ALLOWED_IDS")
         self.llm: ChatBackend | None = None
         # The model serves one request at a time; replies and collation share it.
         self.llm_lock = asyncio.Lock()
