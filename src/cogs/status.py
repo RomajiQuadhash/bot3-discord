@@ -9,7 +9,7 @@ from discord import Interaction, app_commands
 from discord.ext import commands
 
 import sharing
-from rp import status
+from rp import content, status
 from rp.docs import DocsStore
 from services import keep_awake
 from settings import resolve_path
@@ -22,7 +22,7 @@ class Status(commands.Cog):
         # Cogs load as the bot starts, so this is when it started.
         self.started = time.time()
 
-    def facts(self) -> dict:
+    def facts(self, channel=None) -> dict:
         bot, root = self.bot, self.docs.root
         collation = bot.get_cog("Collation")
         next_check = None
@@ -46,6 +46,14 @@ class Status(commands.Cog):
             "worlds": len(self.docs.world_names()),
             "replies": status.replies_today(root),
             "problems": status.log_problems(root, self.started),
+            "restricted": (
+                *status.restricted_counts(root),
+                content.explain(
+                    bot.place_kinds(channel),
+                    list(bot.settings.content.allow_restricted_in),
+                    self.docs.channel(channel.id).content if channel is not None else "",
+                ),
+            ),
         }
 
     @app_commands.command(name="status", description="What the bot is doing right now (owner only).")
@@ -53,7 +61,7 @@ class Status(commands.Cog):
         if i.user.id != self.bot.dev_id:
             await i.response.send_message("-# Only the bot's owner can do that.", ephemeral=True)
             return
-        await sharing.send_private(self.bot, i, status.render(self.facts()), "/status")
+        await sharing.send_private(self.bot, i, status.render(self.facts(i.channel)), "/status")
 
 
 async def setup(bot: commands.Bot) -> None:

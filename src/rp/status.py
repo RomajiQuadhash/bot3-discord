@@ -55,6 +55,21 @@ def queued(root: Path, running: str = "") -> list[str]:
     ]
 
 
+def restricted_counts(root: Path) -> tuple[int, int]:
+    """How many notes are marked restricted, and how many notes there are."""
+    from rp.content import MARK
+
+    marked = total = 0
+    for path in [*(root / "characters").glob("*.md"), *(root / "worlds").glob("*.md"), root / "world.md"]:
+        if not path.exists():
+            continue
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("- "):
+                total += 1
+                marked += line.startswith("- " + MARK)
+    return marked, total
+
+
 def replies_today(root: Path, now: float | None = None) -> tuple[int, str]:
     """How many replies were written today, and the time of the last one ('' if none)."""
     path = root / "output" / "rp_output.md"
@@ -128,6 +143,9 @@ def render(facts: dict) -> str:
     lines.append(last)
 
     lines.append(f"**On file:** {_count(facts['characters'], 'character')}, {_count(facts['worlds'], 'world')}.")
+    if "restricted" in facts:
+        marked, total, here = facts["restricted"]
+        lines.append(f"**Restricted notes:** {marked} of {total} notes are marked. {here[:1].upper()}{here[1:]}.")
     count, last_reply = facts["replies"]
     lines.append(f"**Replies today:** {count}" + (f", the last at {last_reply}." if count else "."))
 

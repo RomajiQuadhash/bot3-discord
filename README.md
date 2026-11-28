@@ -34,8 +34,9 @@ and rebuilt around local roleplay.
   it has on file, with undo. Your corrections outrank what it gathered and
   survive a rebuild. See [COMMANDS.md](COMMANDS.md#correcting-its-notes).
 - **Material that is not for every channel.** Notes can be restricted, one at
-  a time or for a whole channel or world, and are then only used where the
-  server allows: age-restricted channels, threads or direct messages. See
+  a time, for a whole channel or world, or by the model's own judgement, and
+  are then only used where the server allows: age-restricted channels,
+  threads or direct messages. See
   [OPERATIONS.md](OPERATIONS.md#restricted-notes).
 - **Showing what it has understood.** Ask it a question in plain words and
   it answers out of character from its notes, and says when they do not

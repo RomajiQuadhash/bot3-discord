@@ -340,13 +340,15 @@ class Roleplay(commands.GroupCog, name="rp"):
     @app_commands.command(description="Show the roleplay setup for this channel.")
     async def status(self, i: Interaction) -> None:
         settings = self.docs.channel(i.channel_id)
+        # The content level matters everywhere a command can be run, not only
+        # where the bot roleplays: /discuss follows it too.
+        level = content.explain(
+            self.bot.place_kinds(i.channel), list(self.cfg.content.allow_restricted_in), settings.content
+        )
         if not self._in_scope(i.channel):
-            text = "This channel is not set up for roleplay."
+            text = f"This channel is not set up for roleplay | {level}"
         else:
             who = f"pinned to **{settings.character}**" if settings.character else "speaker chosen from the scene"
-            level = content.explain(
-                self.bot.place_kinds(i.channel), list(self.cfg.content.allow_restricted_in), settings.content
-            )
             text = f"Replies: {settings.respond} | length: {settings.length} | {who} | {level}"
         await i.response.send_message(f"-# {text}", ephemeral=True)
 

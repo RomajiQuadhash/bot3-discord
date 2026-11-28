@@ -48,7 +48,10 @@ class Discuss(commands.Cog):
         # restricted notes only where the channel allows them.
         open_here = self.bot.restricted_allowed(i.channel, self.docs.channel(i.channel_id).content)
         found = gather(self.docs, question, self.cfg.context_chars, self.bot.world_of(i.channel), open_here)
-        messages = build_messages(question, found, self.cfg.max_words)
+        # Notes nobody has marked can still be explicit, so where restricted
+        # notes are left out the answer is also asked to stay general.
+        general = not open_here and self.bot.settings.content.general_audience_elsewhere
+        messages = build_messages(question, found, self.cfg.max_words, general)
         sampling = self.bot.settings.sampling
         # Like a roleplay reply, this goes ahead of background note-taking.
         with self.bot.reply_priority():

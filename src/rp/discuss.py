@@ -196,10 +196,18 @@ def gather(
     return Found("\n\n".join(parts), sources, shown)
 
 
-def build_messages(question: str, found: Found, max_words: int = 150) -> list[dict[str, str]]:
+GENERAL_AUDIENCE = (
+    " This answer may be read by anyone on the server: keep it suitable for a general audience. "
+    "Where the notes are explicit, say in a few neutral words that such material exists and move on."
+)
+
+
+def build_messages(
+    question: str, found: Found, max_words: int = 150, general_audience: bool = False
+) -> list[dict[str, str]]:
     notes = found.text or "(There are no notes on file yet.)"
     return [
-        {"role": "system", "content": INSTRUCTIONS.format(words=max_words)},
+        {"role": "system", "content": INSTRUCTIONS.format(words=max_words) + (GENERAL_AUDIENCE if general_audience else "")},
         {"role": "user", "content": f"Notes:\n\n{notes}\n\nQuestion: {question.strip()}"},
     ]
 

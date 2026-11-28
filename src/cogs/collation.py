@@ -105,6 +105,7 @@ class Collation(commands.Cog):
             await self._after_scan_tasks()
             await self.apply_rule_changes()
             await self.apply_restrictions()
+            await self.review_content()
         except Exception:
             self.logger.exception("Collation run failed")
         finally:
@@ -649,6 +650,47 @@ class Collation(commands.Cog):
             )
             self.logger.info(summary)
             return summary
+
+    async def review_content(self) -> str:
+        """Have the model mark restricted material in whatever it has not judged yet.
+
+        The first time this covers every note on file and takes a long while;
+        after that it only looks at what a read has added. Off unless
+        content.mark_with_model is set.
+        """
+        cfg = self.bot.settings.content
+        if not cfg.mark_with_model:
+            return ""
+        files = self.collator.content_unjudged()
+        if not files:
+            return ""
+        async with self._running:
+            self._begin("Checking its notes for restricted content")
+            big = len(files) >= 20
+            if big:
+                self._backup_sheets()
+                self.collator._report(f"\n## Content reviewed {time.strftime('%Y-%m-%d %H:%M')}\n")
+                self.logger.info(f"Content review: {len(files)} sheets to check")
+            judged = marked = 0
+            for done, path in enumerate(files, 1):
+                looked_at, flagged = await self._politely(
+                    lambda path=path: self.collator.review_content_of(path, cfg.restricted_means)
+                )
+                judged, marked = judged + looked_at, marked + flagged
+                self._job_detail = f"{done} of {len(files)} sheets checked, {marked} items marked restricted."
+                if big and done % 20 == 0:
+                    self.logger.info(f"Content review: {done} of {len(files)} sheets checked, {marked} items marked")
+        summary = (
+            f"Checked {judged} notes and descriptions on {len(files)} sheets for restricted content "
+            f"and marked {marked}."
+        )
+        self.logger.info(summary)
+        if big:
+            await self._notice(
+                f"Finished checking my notes for restricted content. {summary} Each one is listed in "
+                "tidy-report.md, and a mark can be lifted with /notes restrict."
+            )
+        return summary
 
     async def apply_restrictions(self) -> str:
         """Bring the restricted marks on filed notes in line with the channel rules. Uses no model."""

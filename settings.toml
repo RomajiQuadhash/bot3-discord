@@ -141,6 +141,13 @@ allow_restricted_in = ["age_restricted"]
 # Where restricted notes are left out, also ask the model to keep the scene
 # suitable for a general audience.
 general_audience_elsewhere = true
+# Have the model itself mark restricted material in the notes: everything on
+# file the first time (a long job, done in the background), then whatever each
+# read adds. It will misjudge some; every mark is listed in tidy-report.md and
+# can be lifted with /notes restrict. Off by default.
+mark_with_model = false
+# What the model is told counts as restricted, when it does the marking.
+restricted_means = "sexually explicit material, or graphic depictions of gore or torture"
 
 [discuss]
 # /discuss answers a plain question from the bot's notes, out of character.

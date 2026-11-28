@@ -176,6 +176,23 @@ marks set by hand are left alone. Single notes are marked with
 `/notes restrict`. In the sheets a restricted note starts with
 `(restricted)`.
 
+**Letting the model do the marking.** Channel rules only help when such
+material sits in channels of its own. With `content.mark_with_model = true`
+in `settings.local.toml`, the bot's own model reads its notes and marks what
+it judges restricted, and moves a description that contains any to the
+restricted section. `content.restricted_means` is the sentence that tells it
+what counts.
+
+- The first pass covers every note on file. It runs in the background after
+  the next check for new messages and takes a long while (roughly as long as
+  a notes review); replies still go first. `/status` shows how far it has
+  got, and it carries on where it stopped if the bot is restarted.
+- After that, only what each read adds is judged.
+- Each note is judged once. A mark you lift by hand is not put back, and the
+  owner's own notes are never judged.
+- It will get some wrong in both directions. Every mark it sets is listed in
+  `tidy-report.md`, and `/notes restrict` sets or lifts a mark.
+
 **Where restricted notes may be used.** `content.allow_restricted_in` in
 `settings.local.toml` lists the kinds of place: `"age_restricted"` (channels
 Discord marks age-restricted, and their threads), `"threads"`, `"dms"`. The
@@ -192,10 +209,12 @@ This needs a restart. The bot does not roleplay in direct messages yet, so
 
 **One channel at a time.** `/rp content` in Discord lifts the restriction
 for a channel or thread, enforces it there, or goes back to the setting
-above. It takes effect at once.
+above. It takes effect at once, and works in any channel: `/discuss` follows
+it wherever it is run, the status channel included. `/rp status` and
+`/status` both say what applies in the channel they are run in.
 
 Where restricted notes are left out, the model is also asked to keep the
-scene suitable for a general audience. That is a request to a language
+scene, or the `/discuss` answer, suitable for a general audience. That is a request to a language
 model, not a guarantee; `content.general_audience_elsewhere = false` turns
 it off.
 

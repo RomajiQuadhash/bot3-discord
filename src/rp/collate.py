@@ -14,6 +14,7 @@ so it can be exercised with made-up transcripts.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -119,6 +120,25 @@ REVIEW_INSTRUCTIONS = (
     "When unsure, leave the note out. Most notes are where they should be. "
     'Answer with JSON only: {{"misplaced": [{{"note": 3, "about": "Name"}}]}}'
 )
+CONTENT_INSTRUCTIONS = (
+    "You are sorting reference notes for a roleplay server by content level, so that some can be "
+    "kept out of general channels. An item is restricted if it contains {means}. Judge each item "
+    "by what it actually says, not by who it is about or what it might lead to. Items that only "
+    "mention romance, relationships, injury, death or conflict, without explicit detail, are not "
+    "restricted. Item 0, when there is one, is a longer description: it is restricted if any part "
+    "of it is. List the numbers of the restricted items. If none are, give an empty list. "
+    'Answer with JSON only: {{"restricted": [2, 5]}}'
+)
+CONTENT_SCHEMA = {
+    "type": "object",
+    "properties": {"restricted": {"type": "array", "items": {"type": "integer"}}},
+    "required": ["restricted"],
+}
+# How much of a long description the model is shown when judging it, and how
+# many notes it is given at a time.
+CONTENT_DESCRIPTION_CHARS = 4000
+CONTENT_BATCH = 30
+
 REVIEW_SCHEMA = {
     "type": "object",
     "properties": {
@@ -780,6 +800,94 @@ class Collator:
             f"{unmarked} unmarked, {moved} descriptions moved."
         )
         return marked, unmarked, moved
+
+    # --- judging content level with the model ---------------------------------
+    # Every note is judged once. What has been judged is remembered by a short
+    # fingerprint of its text, so a later pass only looks at what is new, a
+    # pass cut short carries on where it stopped, and a mark that a person
+    # lifted by hand is not put back.
+    @staticmethod
+    def _fingerprint(text: str) -> str:
+        return hashlib.sha1(content.plain(text).encode("utf-8")).hexdigest()[:12]
+
+    def _judged(self) -> dict[str, list[str]]:
+        path = self.log_root / "state" / "content-reviewed.json"
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+    def _content_items(self, path: Path, seen: set[str]) -> tuple[str, dict[str, str], list[tuple[str, str]]]:
+        """A file's title and sections, and what in it has not been judged: (section, text) pairs."""
+        title, sections = parse_sheet(path.read_text(encoding="utf-8"))
+        items = []
+        description = sections.get(CANON_TEXT, "")
+        if description and self._fingerprint(description) not in seen:
+            items.append((CANON_TEXT, description))
+        for section in (CANON_NOTES, OBSERVED):
+            for note in _bullets(sections.get(section, "")):
+                if not content.is_marked(note) and self._fingerprint(note) not in seen:
+                    items.append((section, note))
+        return title, sections, items
+
+    def content_unjudged(self) -> list[Path]:
+        """Files holding notes or a description that the model has not yet judged."""
+        root, judged = self.docs.root, self._judged()
+        files = [*sorted((root / "characters").glob("*.md")), *sorted((root / "worlds").glob("*.md")), root / "world.md"]
+        return [
+            path for path in files
+            if path.exists() and self._content_items(path, set(judged.get(path.relative_to(root).as_posix(), [])))[2]
+        ]
+
+    async def review_content_of(self, path: Path, means: str) -> tuple[int, int]:
+        """Have the model mark what is restricted in one file. Returns (items judged, items marked).
+
+        The owner's own notes are not judged, and notes already marked are
+        left as they are. A description judged restricted is moved whole.
+        """
+        file = path.relative_to(self.docs.root).as_posix()
+        judged = self._judged()
+        seen = set(judged.get(file, []))
+        title, sections, items = self._content_items(path, seen)
+        if not items:
+            return 0, 0
+        instructions = CONTENT_INSTRUCTIONS.format(means=means)
+        flagged: list[tuple[str, str]] = []
+        looked_at: list[tuple[str, str]] = []
+        described = [i for i in items if i[0] == CANON_TEXT]
+        notes = [i for i in items if i[0] != CANON_TEXT]
+        batches = [notes[k : k + CONTENT_BATCH] for k in range(0, len(notes), CONTENT_BATCH)] or [[]]
+        for number, batch in enumerate(batches):
+            # The description, if it needs judging, rides along with the first batch as item 0.
+            first = described if number == 0 else []
+            lines = [f"0. {' '.join(first[0][1].split())[:CONTENT_DESCRIPTION_CHARS]}"] if first else []
+            lines += [f"{n}. {note}" for n, (_, note) in enumerate(batch, 1)]
+            if not lines:
+                continue
+            data, _ = await self._ask(instructions, "\n".join(lines), CONTENT_SCHEMA)
+            if not isinstance(data.get("restricted"), list):
+                continue  # unreadable answer: leave these to be judged next time
+            picks = {n for n in data["restricted"] if isinstance(n, int)}
+            if first and 0 in picks:
+                flagged.append(first[0])
+            flagged += [item for n, item in enumerate(batch, 1) if n in picks]
+            looked_at += [*first, *batch]
+        if not looked_at:
+            return 0, 0
+
+        for section, text in flagged:
+            if section == CANON_TEXT:
+                sections[RESTRICTED_TEXT] = (sections.get(RESTRICTED_TEXT, "") + "\n\n" + sections.pop(CANON_TEXT)).strip()
+                self._report(f"- Description of **{title}** moved to the restricted section (model's judgement).")
+            else:
+                kept = [content.mark(n) if n == text else n for n in _bullets(sections.get(section, ""))]
+                sections[section] = "\n".join(f"- {n}" for n in kept)
+                self._report(f"- Marked as restricted on **{title}** (model's judgement): {text}")
+        if flagged:
+            path.write_text(render_sheet(title, sections), encoding="utf-8")
+        # Saved file by file, so stopping the bot loses one file's work at most.
+        judged = self._judged()
+        judged[file] = sorted(seen | {self._fingerprint(text) for _, text in looked_at})
+        state = self.log_root / "state" / "content-reviewed.json"
+        state.write_text(json.dumps(judged), encoding="utf-8")
+        return len(looked_at), len(flagged)
 
     # --- corrections after a channel's rule changes -------------------------
     # Notes already on file carry no record of where they came from, so these

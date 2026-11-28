@@ -42,7 +42,12 @@ not see them at all, and is asked to keep the scene suitable for a general
 audience. `/rp status` says which applies in the channel you are in.
 
 The same goes for `/discuss`: an answer draws on restricted notes only where
-they are allowed. The guide the bot posts never includes them.
+they are allowed, and elsewhere it is asked to stay suitable for a general
+audience. The guide the bot posts never includes them.
+
+Marking is not perfect. A note nobody has marked is used everywhere, so if
+the bot brings up something that should have been restricted, tell a
+moderator: `/notes restrict` marks it.
 
 ## What it knows
 
@@ -73,7 +78,7 @@ Every answer is private: only you see it, until you choose to share it (see
 | `/help` | A short list of the commands, and a link to this page. |
 | `/discuss <question>` | Answers a question about the world or a character from the bot's notes, in plain prose. Not roleplay. Expect to wait up to a minute. |
 | `/reveal` | Posts the last private answer the bot gave you in the channel, for everyone. |
-| `/rp status` | Whether the bot roleplays in this channel, and how it is set up here. |
+| `/rp status` | Whether the bot roleplays in this channel, how it is set up here, and whether restricted notes are used here. Works in any channel. |
 | `/rp characters` | The characters it has notes on. |
 | `/version` | The bot's current version and what changed in it. |
 | `/version <number>` | What changed in an earlier version. The box offers the versions on record as you type. |
@@ -121,7 +126,7 @@ Each of these applies to the channel it is run in.
 | `/rp length <length>` | How long its replies are. `auto` matches the scene; `brief`, `short`, `medium` and `long` fix it. |
 | `/rp pin <character>` | Makes it speak as that one character here, whatever the scene suggests. |
 | `/rp unpin` | Goes back to choosing the speaker from the scene. |
-| `/rp content <lift, enforce, default>` | Restricted notes in this channel or thread. `lift`: they may be used here, whatever kind of channel it is. `enforce`: they are never used here, even in a place that would normally allow them. `default`: follow the server's setting again. |
+| `/rp content <lift, enforce, default>` | Restricted notes in this channel or thread. `lift`: they may be used here, whatever kind of channel it is. `enforce`: they are never used here, even in a place that would normally allow them. `default`: follow the server's setting again. Works in any channel, including ones the bot does not roleplay in, because `/discuss` follows it too. |
 
 ### Correcting an answer
 
@@ -200,7 +205,7 @@ Things to know when using them:
 
 | Command | What it does |
 |---|---|
-| `/status` | What the bot is doing right now: how long it has been running, the job in hand and how far along it is, what is queued, when it last checked for new messages, how many replies it has written today, and any warnings or errors in its log. Counts and times only, no message text. |
+| `/status` | What the bot is doing right now: how long it has been running, the job in hand and how far along it is, what is queued, when it last checked for new messages, how many replies it has written today, how many notes are marked restricted and whether they are used in the channel you ran it in, and any warnings or errors in its log. Counts and times only, no message text. |
 | `/add-version <number> [notes]` | Records a new version, which becomes the current one, and posts it with its release notes in the bot's status channel. |
 | `/shutdown` | Stops the bot safely. Nothing it has read is lost. |
 
