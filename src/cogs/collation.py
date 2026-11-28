@@ -55,6 +55,17 @@ class Collation(commands.Cog):
         self._progress: Progress | None = None
         self.last_totals: dict[str, int] = {}
         self.last_summary = "No collation run yet."
+        self.last_run_at = 0.0
+        # What is being worked on, for /status. Only meaningful while
+        # self._running is held, which every job below does.
+        self._job, self._job_detail, self._job_since = "", "", 0.0
+
+    def _begin(self, job: str) -> None:
+        self._job, self._job_detail, self._job_since = job, "", time.time()
+
+    def activity(self) -> tuple[str, str, float] | None:
+        """The job in hand as (what, how far, since when), or None when idle."""
+        return (self._job, self._job_detail, self._job_since) if self._running.locked() else None
 
     def _sources(self) -> dict[str, list[int]]:
         """Channel IDs to read, by kind. Worked out on every run, so channels
@@ -249,6 +260,7 @@ class Collation(commands.Cog):
         if self._running.locked():
             return "A collation run is already in progress."
         async with self._running:
+            self._begin("Checking for new messages")
             totals = {"messages": 0, "characters": 0, "world": 0, "sources": 0}
             self._unreadable = 0
             # The progress files describe the big read at start-up; a routine
@@ -284,6 +296,9 @@ class Collation(commands.Cog):
             show = show or pending > 0
             if show:
                 progress.begin_reading()
+            if pending:
+                self._begin("Reading new messages")
+                self._job_detail = summary_line(progress.data)
 
             # Second pass: the model turns each batch into notes.
             self._progress = progress
@@ -305,6 +320,7 @@ class Collation(commands.Cog):
                         len(self.docs.character_names()),
                         len(self.docs.world_names()),
                     )
+                    self._job_detail = summary_line(progress.data)
                     self.logger.info(
                         f"Collated {totals['messages']} of {pending} messages "
                         f"(+{added['characters']} character notes, +{added['world']} world notes). "
@@ -324,6 +340,7 @@ class Collation(commands.Cog):
                 )
             self.logger.info(self.last_summary)
             self.last_totals = totals
+            self.last_run_at = time.time()
             if totals["messages"]:
                 self.bot.dispatch("docs_updated", totals)
             return self.last_summary
@@ -343,6 +360,7 @@ class Collation(commands.Cog):
             return "No channel rules have changed."
         async with self._running:
             self.logger.info(f"Applying {len(changed)} new or changed channel rule(s)")
+            self._begin(f"Applying {len(changed)} new or changed channel rule(s)")
             self._backup_sheets()
             self.collator._report(f"\n## Rules applied {time.strftime('%Y-%m-%d %H:%M')}\n")
             reread = removed = moved = 0
@@ -372,6 +390,7 @@ class Collation(commands.Cog):
                             )
                             lore_facts += self.collator.last_world_facts
                             reread += len(chunk)
+                            self._job_detail = f"{reread} messages re-read so far."
                         if rule.only == "world" and lore_facts:
                             # Setting lore that had been filed as notes about a character.
                             removed += self.collator.drop_notes_matching(lore_facts, "setting lore, not about them")
@@ -424,6 +443,7 @@ class Collation(commands.Cog):
         made by hand in the meantime) is left as it is.
         """
         async with self._running:
+            self._begin("Rebuilding its notes from the description channels")
             self._backup_sheets()
             self.collator._report(f"\n## Canon rebuilt {time.strftime('%Y-%m-%d %H:%M')}\n")
             root = self.docs.root
@@ -485,6 +505,7 @@ class Collation(commands.Cog):
                         record["read"], record["notes"] = read, notes
                         self._save_record(record_path, record)
                         self.logger.info(f"Canon rebuild: {read} messages re-read, {notes} notes so far")
+                        self._job_detail = f"{read} messages re-read, {notes} notes so far."
                     # Everything up to here has now been read, so a later routine
                     # read must not take the same messages again.
                     self._advance_checkpoint(source.id, newest)
@@ -575,6 +596,7 @@ class Collation(commands.Cog):
             await self.apply_rule_changes()
         if queue.get("merge_tagged"):
             async with self._running:
+                self._begin("Merging sheets whose names carried a player tag")
                 self._backup_sheets()
                 self.collator._report(f"\n## Tagged names merged {time.strftime('%Y-%m-%d %H:%M')}\n")
                 merged = notes_tools.merge_tagged(self.docs, self.collator.players())
@@ -591,16 +613,19 @@ class Collation(commands.Cog):
     async def review_notes(self) -> str:
         """Go back over the notes and move the ones filed under the wrong character."""
         async with self._running:
+            self._begin("Reviewing its notes for ones filed under the wrong character")
             self._backup_sheets()
             self.collator._report(f"\n## Notes reviewed {time.strftime('%Y-%m-%d %H:%M')}\n")
             by_name = self.collator.move_notes_by_subject()
             by_model = checked = 0
             if self.cfg.tidy_with_model:
-                for name in self.docs.character_names():
+                sheets = self.docs.character_names()
+                for name in sheets:
                     by_model += await self._politely(
                         lambda name=name: self.collator.review_sheet_with_model(name)
                     )
                     checked += 1
+                    self._job_detail = f"{checked} of {len(sheets)} sheets checked, {by_model} notes moved."
                     if checked % 20 == 0:
                         self.logger.info(f"Notes review: {checked} sheets checked, {by_model} notes moved")
             summary = (

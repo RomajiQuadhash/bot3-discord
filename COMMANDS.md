@@ -182,6 +182,7 @@ Things to know when using them:
 
 | Command | What it does |
 |---|---|
+| `/status` | What the bot is doing right now: how long it has been running, the job in hand and how far along it is, what is queued, when it last checked for new messages, how many replies it has written today, and any warnings or errors in its log. Counts and times only, no message text. |
 | `/add-version <number> [notes]` | Records a new version, which becomes the current one, and posts it with its release notes in the bot's status channel. |
 | `/shutdown` | Stops the bot safely. Nothing it has read is lost. |
 

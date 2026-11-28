@@ -23,7 +23,7 @@ Answers are private. **Show everyone** under an answer, or `/reveal` for the las
 `/collate` reads new messages now. `/notes rebuild` re-reads the descriptions. `/guide` posts the guide.
 
 **Owner only**
-`/add-version` records a new version and its release notes. `/shutdown` stops the bot safely."""
+`/status` says what the bot is doing right now. `/add-version` records a new version and its release notes. `/shutdown` stops the bot safely."""
 
 
 class Help(commands.Cog):

@@ -72,6 +72,7 @@ src/
     correct.py            /correct
     reveal.py             /reveal
     help.py               /help
+    status.py             /status
     version.py            /version and /add-version
     admin.py              /shutdown
   rp/                     the logic, with no Discord in it; this is what gets tested
@@ -86,6 +87,7 @@ src/
     rules.py              channel-rules.toml
     versions.py           the version history and release notes
     progress.py           the progress page for a long read
+    status.py             the report /status gives
     guide.py              building the guide text and deciding when to post it
   services/
     llm.py                the model backends, and the speed tracker (Pace)
@@ -173,6 +175,7 @@ There is no list to add a new file to.
 | `/discuss` | `cogs/discuss.py` | `Discuss.discuss`; the lookup is `gather` and the wording is `INSTRUCTIONS`, both in `rp/discuss.py` |
 | `/correct` | `cogs/correct.py` | `Correct.correct` and the `ApplyView` buttons; the wording, the JSON schema and the checks on the model's proposal (`read_changes`) are in `rp/correct.py`; `apply_changes` in `rp/notes.py` makes the changes |
 | `/reveal` | `cogs/reveal.py` | `Reveal.reveal`; the button and the remembered answers are in `sharing.py` |
+| `/status` | `cogs/status.py` | `Status.status` gathers the facts and `render` in `rp/status.py` words them; the job in hand comes from `Collation.activity`, which each long job keeps current with `_begin` and `_job_detail` |
 | `/shutdown` | `cogs/admin.py` | `Admin.shutdown` |
 
 To add a command:

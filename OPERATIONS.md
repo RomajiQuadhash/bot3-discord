@@ -154,6 +154,9 @@ channels whose rule changed and refiles their notes.
 
 ## Watching a long read
 
+- **`/status`** in Discord (owner only) says what the bot is doing right
+  now, from anywhere: the job in hand and how far along it is, what is
+  queued behind it, and whether anything has gone wrong since it started.
 - `progress.html` in the docs folder, opened in a browser on the same PC,
   reloads itself every 30 seconds: how much has been read, and an estimate.
 - Every batch also logs a line with the same estimate in the bot's window.
