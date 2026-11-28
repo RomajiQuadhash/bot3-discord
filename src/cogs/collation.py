@@ -9,8 +9,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import shutil
 import time
+from pathlib import Path
 
 import discord
 from decouple import config
@@ -439,13 +441,16 @@ class Collation(commands.Cog):
                     sections.pop(CANON_TEXT, None)
                     sections.pop(CANON_NOTES, None)
                     path.write_text(render_sheet(title, sections), encoding="utf-8")
-                record = {"sources": [], "read": 0, "notes": 0}
-                record_path.write_text(json.dumps(record), encoding="utf-8")
+                record = {"sources": [], "partial": {}, "read": 0, "notes": 0}
+                self._save_record(record_path, record)
             staged = Collator(DocsStore(staging), self.bot.llm, self.cfg)
             staged.log_root = root  # the report and the source log stay in the real folder
 
             rules = self.rules.load()
             read, notes = record["read"], record["notes"]
+            # How far into a half-finished channel the last run got: the ID of
+            # the last message whose batch was completed.
+            partial = record.setdefault("partial", {})
             for channel_id in self._sources()["canon"]:
                 for source in await self._expand(channel_id):
                     rule = self._rule_for(rules, source)
@@ -456,19 +461,26 @@ class Collation(commands.Cog):
                     except discord.HTTPException as exc:
                         self.logger.warning(f"Cannot re-read a source: {exc}")
                         continue
+                    already = partial.get(str(source.id), 0)
+                    messages = [m for m in messages if m.id > already]
                     for chunk in chunk_messages(messages, self.cfg.chunk_chars):
                         added = await self._politely(
                             lambda chunk=chunk, rule=rule: staged.ingest(chunk, "canon", rule)
                         )
                         read += len(chunk)
                         notes += added["characters"] + added["world"]
+                        # Saved after every batch, so a stop loses one batch at most.
+                        partial[str(source.id)] = chunk[-1].id
+                        record["read"], record["notes"] = read, notes
+                        self._save_record(record_path, record)
                         self.logger.info(f"Canon rebuild: {read} messages re-read, {notes} notes so far")
                     # Everything up to here has now been read, so a later routine
                     # read must not take the same messages again.
                     self._advance_checkpoint(source.id, newest)
                     record["sources"].append(source.id)
+                    partial.pop(str(source.id), None)
                     record["read"], record["notes"] = read, notes
-                    record_path.write_text(json.dumps(record), encoding="utf-8")
+                    self._save_record(record_path, record)
 
             # Put the rebuilt canon into the live sheets. Only the two canon
             # sections are replaced: anything else in a live sheet (roleplay
@@ -523,6 +535,13 @@ class Collation(commands.Cog):
             )
             self.logger.info(summary)
             return summary
+
+    @staticmethod
+    def _save_record(path: Path, record: dict) -> None:
+        """Write the rebuild's record so that a stop mid-write cannot leave it half-written."""
+        scratch = path.with_suffix(".tmp")
+        scratch.write_text(json.dumps(record), encoding="utf-8")
+        os.replace(scratch, path)
 
     def _advance_checkpoint(self, source_id: int, newest: int | None) -> None:
         """Move a source's checkpoint forward to `newest`, never backwards."""
