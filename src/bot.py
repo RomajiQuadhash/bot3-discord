@@ -26,7 +26,6 @@ class Bot(commands.Bot):
         self._setup_logging()
         self.settings = load_settings()
         self._log_to_file()
-        self.bot_name = config("NAME", default="bot3")
         self.dev_id = config("DEV_ID", cast=int)
         self.guild_id = config("GUILD_ID", cast=int)
         # RP_CHANNEL_IDS is a list of channels, or "all" for every channel in
@@ -67,7 +66,7 @@ class Bot(commands.Bot):
             command_prefix=":",
             intents=intents,
             case_insensitive=True,
-            description=f"{self.bot_name} - a roleplay partner.",
+            description="A roleplay partner.",
         )
 
     @staticmethod
