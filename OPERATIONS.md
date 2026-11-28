@@ -107,7 +107,10 @@ permission, or to be the configured owner.
 | Command | What it does |
 |---|---|
 | `/notes show <name>` | Lists the notes on a character with a number beside each. Long sheets arrive as an attached file. |
-| `/notes remove <name> <number> [reason]` | Deletes that note. The bot will not file the same statement on that sheet again, even reworded. |
+| `/notes remove <name> <numbers> [reason]` | Deletes one note or several: `3`, or `3, 5, 8-10`. The bot will not file the same statements on that sheet again, even reworded. |
+| `/notes undo` | Reverses the last remove, move, edit or add, and can be repeated to step further back (up to 30 steps). A removal of several notes at once comes back as one step. |
+| `/notes removed <name>` | Lists everything removed from a sheet, newest first, with a number beside each. |
+| `/notes restore <name> <number>` | Puts a note from that list back on the sheet, and lets the bot file it again. |
 | `/notes edit <name> <number> <text>` | Rewords a note that is nearly right, for example one in the wrong tense. Your wording replaces the bot's and is kept under "Owner's notes"; the old wording does not come back. |
 | `/notes move <name> <number> <to>` | Moves a note that is really about someone else. It lands under "Owner's notes" on the other sheet. |
 | `/notes add <name> <text>` | Adds a fact in your own words under "Owner's notes". |
@@ -119,8 +122,12 @@ For a world's notes instead of a character's, give the name as
 `world: Name`, or `world: general` for notes on the setting as a whole. The
 name box offers both kinds as you type.
 
-Numbers come from `/notes show` and shift after a removal, so run `show`
-again before removing a second note from the same sheet.
+Numbers stay put. They are the ones from your last `/notes show` of that
+sheet, and they do not shift when you remove, move or reword a note, so a
+list of numbers written down from one `show` stays right however many
+commands it takes to work through it. A number whose note is already gone is
+reported as not found rather than hitting its neighbour. Running `show`
+again gives a fresh numbering. Each person has their own.
 
 Names are matched without their player tag. "Rook (pat)", "Rook | pat" and
 "Rook - pat" are all filed as Rook, because the tag says who is playing, not
@@ -137,6 +144,8 @@ What each correction leaves behind, all in the docs folder:
 | File | Holds |
 |---|---|
 | `state/rejected.jsonl` | Every removed note, so it stays removed |
+| `state/undo.json` | The last 30 corrections, for `/notes undo` |
+| `state/note-views.json` | The numbering each person last saw for each sheet |
 | `state/aliases.json` | Names you merged, and the sheet each now goes to |
 | `state/corrections.jsonl` | A dated log of every correction made by command |
 | `tidy-report.md` | Every note the bot itself moved or removed during a clean-up |

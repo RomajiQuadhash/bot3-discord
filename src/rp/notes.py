@@ -84,6 +84,79 @@ def _log(docs: DocsStore, action: str, **details) -> None:
         fh.write(json.dumps({"at": time.strftime("%Y-%m-%d %H:%M"), "action": action, **details}, ensure_ascii=False) + "\n")
 
 
+def _load(path: Path, default):
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else default
+
+
+def _key(docs: DocsStore, path: Path) -> str:
+    return path.relative_to(docs.root).as_posix()
+
+
+# --- numbers that stay put ----------------------------------------------------
+# The numbers a person sees in /notes show are remembered. Later commands use
+# that numbering, so removing note 3 does not turn note 4 into the new 3. The
+# numbering is renewed each time the sheet is shown again.
+def freeze(docs: DocsStore, viewer, name: str) -> list[tuple[str, str]]:
+    """Remember the numbering this person is now looking at for this sheet."""
+    path, _ = target_path(docs, name)
+    view = numbered(path)
+    store = docs.root / "state" / "note-views.json"
+    views = _load(store, {})
+    views[f"{viewer}:{_key(docs, path)}"] = view
+    store.write_text(json.dumps(dict(list(views.items())[-60:]), ensure_ascii=False), encoding="utf-8")
+    return view
+
+
+def frozen(docs: DocsStore, viewer, name: str) -> list[tuple[str, str]]:
+    """The numbering this person last saw for this sheet, or the current one if they have not looked."""
+    path, _ = target_path(docs, name)
+    view = _load(docs.root / "state" / "note-views.json", {}).get(f"{viewer}:{_key(docs, path)}")
+    return [tuple(item) for item in view] if view is not None else freeze(docs, viewer, name)
+
+
+def parse_numbers(text: str) -> list[int]:
+    """'3', '3 5 8' or '3, 5, 8-10' as a sorted list of numbers."""
+    numbers: set[int] = set()
+    for part in re.split(r"[,;\s]+", text.strip()):
+        if not part:
+            continue
+        match = re.fullmatch(r"(\d+)(?:\s*-\s*(\d+))?", part)
+        if not match:
+            raise ValueError(part)
+        low, high = int(match[1]), int(match[2] or match[1])
+        low, high = min(low, high), max(low, high)
+        if high - low > 200:
+            raise ValueError(part)
+        numbers.update(range(low, high + 1))
+    return sorted(numbers)
+
+
+# --- small moves on one sheet -------------------------------------------------
+def _take(path: Path, section: str, text: str) -> int | None:
+    """Remove one note by its text. Returns where it was, or None if it is not there."""
+    if not path.exists():
+        return None
+    title, sections = parse_sheet(path.read_text(encoding="utf-8"))
+    notes = _bullets(sections.get(section, ""))
+    if text not in notes:
+        return None
+    index = notes.index(text)
+    notes.pop(index)
+    sections[section] = "\n".join(f"- {n}" for n in notes)
+    _write(path, title, sections)
+    return index
+
+
+def _put(path: Path, title: str, section: str, text: str, index: int | None = None) -> None:
+    """Add one note to a section, at a position if given, unless it is already there."""
+    existing_title, sections = parse_sheet(path.read_text(encoding="utf-8")) if path.exists() else ("", {})
+    notes = _bullets(sections.get(section, ""))
+    if text not in notes:
+        notes.insert(len(notes) if index is None else min(index, len(notes)), text)
+    sections[section] = "\n".join(f"- {n}" for n in notes)
+    _write(path, existing_title or title, sections)
+
+
 # --- the rejected list --------------------------------------------------------
 # One line per removed note. The note-taker (rp.collate) reads this file and
 # will not file a note that restates a rejected one in the same sheet.
@@ -91,78 +164,193 @@ def rejected_path(root: Path) -> Path:
     return root / "state" / "rejected.jsonl"
 
 
-# --- corrections --------------------------------------------------------------
-def remove_note(docs: DocsStore, name: str, number: int, reason: str = "") -> str | None:
-    """Remove note `number` and remember it, so it is not filed there again."""
-    path, _ = target_path(docs, name)
-    notes = numbered(path)
-    if not 1 <= number <= len(notes):
-        return None
-    section, text = notes[number - 1]
-    title, sections = parse_sheet(path.read_text(encoding="utf-8"))
-    kept = [n for n in _bullets(sections.get(section, "")) if n != text]
-    sections[section] = "\n".join(f"- {n}" for n in kept)
-    _write(path, title, sections)
-    file = path.relative_to(docs.root).as_posix()
+def _reject(docs: DocsStore, file: str, section: str, text: str, reason: str) -> None:
     with open(rejected_path(docs.root), "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"file": file, "fact": text, "reason": reason}, ensure_ascii=False) + "\n")
-    _log(docs, "remove", file=file, note=text, reason=reason)
-    return text
+        fh.write(json.dumps({"file": file, "section": section, "fact": text, "reason": reason}, ensure_ascii=False) + "\n")
 
 
-def move_note(docs: DocsStore, name: str, number: int, to: str) -> str | None:
-    """Move note `number` to another sheet, and remember it does not belong on this one."""
-    path, _ = target_path(docs, name)
-    notes = numbered(path)
-    if not 1 <= number <= len(notes):
+def _rejected_entries(docs: DocsStore) -> list[dict]:
+    path = rejected_path(docs.root)
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _unreject(docs: DocsStore, file: str, text: str) -> None:
+    """Take a note back off the rejected list, so it may be filed again."""
+    entries = _rejected_entries(docs)
+    kept = [e for e in entries if not (e["file"] == file and e["fact"] == text)]
+    rejected_path(docs.root).write_text(
+        "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in kept), encoding="utf-8"
+    )
+
+
+# --- undo ---------------------------------------------------------------------
+def _remember(docs: DocsStore, step: dict) -> None:
+    store = docs.root / "state" / "undo.json"
+    steps = _load(store, [])
+    steps.append(step)
+    store.write_text(json.dumps(steps[-30:], ensure_ascii=False), encoding="utf-8")
+
+
+def undo(docs: DocsStore) -> str | None:
+    """Reverse the most recent remove, move, edit or add. Returns what was done, or None."""
+    store = docs.root / "state" / "undo.json"
+    steps = _load(store, [])
+    if not steps:
         return None
-    text = remove_note(docs, name, number, reason=f"moved to {to}")
+    step = steps.pop()
+    store.write_text(json.dumps(steps, ensure_ascii=False), encoding="utf-8")
+    path = docs.root / step["file"]
+    title = path.stem.replace("-", " ").title()
+    action = step["action"]
+    if action == "remove":
+        for item in sorted(step["items"], key=lambda i: i["index"]):
+            _put(path, title, item["section"], item["text"], item["index"])
+            _unreject(docs, step["file"], item["text"])
+        done = f"Put back {len(step['items'])} removed note(s)"
+    elif action == "move":
+        _take(docs.root / step["to_file"], OWNER_NOTES, step["text"])
+        _put(path, title, step["section"], step["text"], step["index"])
+        _unreject(docs, step["file"], step["text"])
+        done = "Moved the note back"
+    elif action == "edit":
+        if step["section"] == OWNER_NOTES:
+            index = _take(path, OWNER_NOTES, step["new"])
+            _put(path, title, OWNER_NOTES, step["old"], index)
+        else:
+            _take(path, OWNER_NOTES, step["new"])
+            _put(path, title, step["section"], step["old"], step["index"])
+            _unreject(docs, step["file"], step["old"])
+        done = "Restored the earlier wording"
+    else:  # add
+        _take(path, OWNER_NOTES, step["text"])
+        done = "Took the added note back out"
+    _log(docs, "undo", file=step["file"], undone=action)
+    return f"{done} on {step['file'].rsplit('/', 1)[-1].removesuffix('.md')}."
+
+
+# --- corrections --------------------------------------------------------------
+def remove_notes(
+    docs: DocsStore, viewer, name: str, numbers: list[int], reason: str = ""
+) -> tuple[list[tuple[int, str]], list[int]]:
+    """Remove several notes by the numbers last shown. Returns (removed, numbers not found)."""
+    path, _ = target_path(docs, name)
+    view = frozen(docs, viewer, name)
+    file = _key(docs, path)
+    removed, missing, items = [], [], []
+    for number in numbers:
+        entry = view[number - 1] if 1 <= number <= len(view) else None
+        index = _take(path, entry[0], entry[1]) if entry else None
+        if index is None:
+            missing.append(number)
+            continue
+        section, text = entry
+        _reject(docs, file, section, text, reason)
+        _log(docs, "remove", file=file, note=text, reason=reason)
+        removed.append((number, text))
+        items.append({"section": section, "text": text, "index": index})
+    if items:
+        _remember(docs, {"action": "remove", "file": file, "items": items})
+    return removed, missing
+
+
+def remove_note(docs: DocsStore, name: str, number: int, reason: str = "", viewer="") -> str | None:
+    """Remove one note and remember it, so it is not filed there again."""
+    removed, _ = remove_notes(docs, viewer, name, [number], reason)
+    return removed[0][1] if removed else None
+
+
+def move_note(docs: DocsStore, name: str, number: int, to: str, viewer="") -> str | None:
+    """Move a note to another sheet, and remember it does not belong on this one."""
+    path, _ = target_path(docs, name)
+    view = frozen(docs, viewer, name)
+    if not 1 <= number <= len(view):
+        return None
+    section, text = view[number - 1]
+    index = _take(path, section, text)
+    if index is None:
+        return None
+    file = _key(docs, path)
+    _reject(docs, file, section, text, f"moved to {to}")
     # Where it lands is the owner's say-so, so it goes with the owner's notes:
     # a rebuild regenerates the bot's own sections but never touches those.
     target, title = target_path(docs, to)
-    existing_title, sections = parse_sheet(target.read_text(encoding="utf-8")) if target.exists() else ("", {})
-    merged, _ = merge_facts(_bullets(sections.get(OWNER_NOTES, "")), [text])
-    sections[OWNER_NOTES] = "\n".join(f"- {n}" for n in merged)
-    _write(target, existing_title or title, sections)
+    _put(target, title, OWNER_NOTES, text)
+    _log(docs, "move", file=file, note=text, to=to)
+    _remember(docs, {"action": "move", "file": file, "section": section, "text": text, "index": index,
+                     "to_file": _key(docs, target)})
     return text
 
 
-def edit_note(docs: DocsStore, name: str, number: int, text: str) -> str | None:
-    """Replace note `number` with a corrected wording. Returns the old wording.
+def edit_note(docs: DocsStore, name: str, number: int, text: str, viewer="") -> str | None:
+    """Replace a note with a corrected wording. Returns the old wording.
 
     One of the owner's own notes is simply reworded. One of the bot's is
     removed and remembered, so its wording does not return, and the corrected
     version is kept with the owner's notes.
     """
-    path, _ = target_path(docs, name)
-    notes = numbered(path)
-    if not 1 <= number <= len(notes):
+    path, title = target_path(docs, name)
+    view = frozen(docs, viewer, name)
+    if not 1 <= number <= len(view):
         return None
-    section, old = notes[number - 1]
+    section, old = view[number - 1]
     text = " ".join(text.split())
+    index = _take(path, section, old)
+    if index is None:
+        return None
+    file = _key(docs, path)
     if section == OWNER_NOTES:
-        title, sections = parse_sheet(path.read_text(encoding="utf-8"))
-        reworded = [text if n == old else n for n in _bullets(sections.get(OWNER_NOTES, ""))]
-        sections[OWNER_NOTES] = "\n".join(f"- {n}" for n in reworded)
-        _write(path, title, sections)
-        _log(docs, "edit", file=path.relative_to(docs.root).as_posix(), old=old, new=text)
+        _put(path, title, OWNER_NOTES, text, index)
     else:
-        remove_note(docs, name, number, reason=f"reworded as: {text}")
-        add_note(docs, name, text)
+        _reject(docs, file, section, old, f"reworded as: {text}")
+        _put(path, title, OWNER_NOTES, text)
+    _log(docs, "edit", file=file, old=old, new=text)
+    _remember(docs, {"action": "edit", "file": file, "section": section, "old": old, "new": text, "index": index})
     return old
 
 
 def add_note(docs: DocsStore, name: str, text: str) -> None:
     """Add a note in the owner's own words. These outrank everything the bot gathered."""
     path, title = target_path(docs, name)
-    existing_title, sections = parse_sheet(path.read_text(encoding="utf-8")) if path.exists() else ("", {})
-    notes = _bullets(sections.get(OWNER_NOTES, ""))
     text = " ".join(text.split())
-    if text not in notes:
-        notes.append(text)
-    sections[OWNER_NOTES] = "\n".join(f"- {n}" for n in notes)
-    _write(path, existing_title or title, sections)
-    _log(docs, "add", file=path.relative_to(docs.root).as_posix(), note=text)
+    _put(path, title, OWNER_NOTES, text)
+    file = _key(docs, path)
+    _log(docs, "add", file=file, note=text)
+    _remember(docs, {"action": "add", "file": file, "text": text})
+
+
+# --- bringing back an earlier removal -----------------------------------------
+def removed_from(docs: DocsStore, name: str) -> list[dict]:
+    """Notes removed from a sheet, newest first, for choosing one to restore."""
+    path, _ = target_path(docs, name)
+    file = _key(docs, path)
+    return [e for e in reversed(_rejected_entries(docs)) if e["file"] == file]
+
+
+def restore(docs: DocsStore, name: str, number: int) -> str | None:
+    """Put a removed note back where it came from and let it be filed again."""
+    path, title = target_path(docs, name)
+    entries = removed_from(docs, name)
+    if not 1 <= number <= len(entries):
+        return None
+    entry = entries[number - 1]
+    section = entry.get("section") or _section_before(docs, path, entry["fact"])
+    _put(path, title, section, entry["fact"])
+    _unreject(docs, entry["file"], entry["fact"])
+    _log(docs, "restore", file=entry["file"], note=entry["fact"])
+    return entry["fact"]
+
+
+def _section_before(docs: DocsStore, path: Path, text: str) -> str:
+    """Which section a note sat in, judged from the backups, for removals that did not record it."""
+    backups = sorted((docs.root / "_superseded").glob(f"*/{path.parent.name}/{path.name}"), reverse=True)
+    for backup in backups:
+        _, sections = parse_sheet(backup.read_text(encoding="utf-8"))
+        for section in NOTE_SECTIONS:
+            if text in _bullets(sections.get(section, "")):
+                return section
+    return CANON_NOTES
 
 
 def find_duplicates(docs: DocsStore) -> list[tuple[str, str, str]]:

@@ -42,6 +42,8 @@ class Notes(commands.GroupCog, name="notes"):
         if await self._denied(i):
             return
         path, _ = notes.target_path(self.docs, name)
+        # The numbers shown now stay valid for this person until they look again.
+        notes.freeze(self.docs, i.user.id, name)
         text = notes.describe(path, limit=100_000)
         if len(text) <= 1900:
             await i.response.send_message(text, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
@@ -50,15 +52,64 @@ class Notes(commands.GroupCog, name="notes"):
             file = discord.File(io.BytesIO(text.encode("utf-8")), filename="notes.md")
             await i.response.send_message("-# The numbered notes are attached.", file=file, ephemeral=True)
 
-    @app_commands.command(description="Remove a wrong note. The bot will not file it there again.")
-    @app_commands.describe(name="Character, or 'world: Name'", number="The note's number from /notes show",
-                           reason="Optional: why it is wrong")
+    @app_commands.command(description="Remove wrong notes. The bot will not file them there again.")
+    @app_commands.describe(name="Character, or 'world: Name'",
+                           numbers="Numbers from your last /notes show, e.g. 3 or 3, 5, 8-10",
+                           reason="Optional: why they are wrong")
     @app_commands.autocomplete(name=_names)
-    async def remove(self, i: Interaction, name: str, number: int, reason: str = "") -> None:
+    async def remove(self, i: Interaction, name: str, numbers: str, reason: str = "") -> None:
         if await self._denied(i):
             return
-        removed = notes.remove_note(self.docs, name, number, reason)
-        reply = f"Removed from **{name}**: {removed}" if removed else "There is no note with that number. Check /notes show."
+        try:
+            wanted = notes.parse_numbers(numbers)
+        except ValueError:
+            await i.response.send_message("-# Give the numbers like `3` or `3, 5, 8-10`.", ephemeral=True)
+            return
+        removed, missing = notes.remove_notes(self.docs, i.user.id, name, wanted, reason)
+        lines = [f"Removed {len(removed)} from **{name}**. `/notes undo` puts them back."] if removed else []
+        lines += [f"`{number}` {text}" for number, text in removed]
+        if missing:
+            lines.append(
+                "Not found: " + ", ".join(map(str, missing))
+                + ". Numbers are the ones from your last `/notes show`; a note already removed stays removed."
+            )
+        await i.response.send_message("\n".join(lines)[:1900] or "-# Nothing to remove.", ephemeral=True,
+                                      allowed_mentions=discord.AllowedMentions.none())
+
+    @app_commands.command(description="Undo your last remove, move, edit or add.")
+    async def undo(self, i: Interaction) -> None:
+        if await self._denied(i):
+            return
+        done = notes.undo(self.docs)
+        await i.response.send_message(f"-# {done or 'There is nothing to undo.'}", ephemeral=True)
+
+    @app_commands.command(description="List notes removed from a sheet, to restore one.")
+    @app_commands.describe(name="Character, or 'world: Name'")
+    @app_commands.autocomplete(name=_names)
+    async def removed(self, i: Interaction, name: str) -> None:
+        if await self._denied(i):
+            return
+        entries = notes.removed_from(self.docs, name)
+        if not entries:
+            await i.response.send_message(f"-# Nothing has been removed from **{name}**."[:1900], ephemeral=True)
+            return
+        lines = [f"Removed from **{name}**, newest first. Restore one with `/notes restore`."]
+        lines += [f"`{n}` {e['fact']}" for n, e in enumerate(entries, 1)]
+        text = "\n".join(lines)
+        if len(text) <= 1900:
+            await i.response.send_message(text, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+        else:
+            file = discord.File(io.BytesIO(text.encode("utf-8")), filename="removed.md")
+            await i.response.send_message("-# The list is attached.", file=file, ephemeral=True)
+
+    @app_commands.command(description="Put a removed note back on its sheet.")
+    @app_commands.describe(name="Character, or 'world: Name'", number="The note's number from /notes removed")
+    @app_commands.autocomplete(name=_names)
+    async def restore(self, i: Interaction, name: str, number: int) -> None:
+        if await self._denied(i):
+            return
+        text = notes.restore(self.docs, name, number)
+        reply = f"Restored to **{name}**: {text}" if text else "There is no removed note with that number. Check /notes removed."
         await i.response.send_message(f"-# {reply}"[:1900], ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
     @app_commands.command(description="Move a note that is about someone else to their sheet.")
@@ -68,8 +119,11 @@ class Notes(commands.GroupCog, name="notes"):
     async def move(self, i: Interaction, name: str, number: int, to: str) -> None:
         if await self._denied(i):
             return
-        moved = notes.move_note(self.docs, name, number, to)
-        reply = f"Moved from **{name}** to **{to}**: {moved}" if moved else "There is no note with that number. Check /notes show."
+        moved = notes.move_note(self.docs, name, number, to, viewer=i.user.id)
+        reply = (
+            f"Moved from **{name}** to **{to}**: {moved}" if moved
+            else "No note with that number is on the sheet now. Numbers are from your last /notes show."
+        )
         await i.response.send_message(f"-# {reply}"[:1900], ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
     @app_commands.command(description="Reword a note that is nearly right. Your wording replaces the bot's.")
@@ -79,7 +133,7 @@ class Notes(commands.GroupCog, name="notes"):
     async def edit(self, i: Interaction, name: str, number: int, text: str) -> None:
         if await self._denied(i):
             return
-        old = notes.edit_note(self.docs, name, number, text)
+        old = notes.edit_note(self.docs, name, number, text, viewer=i.user.id)
         reply = (
             f"Reworded on **{name}**. Was: {old} Now: {' '.join(text.split())}"
             if old else "There is no note with that number. Check /notes show."
