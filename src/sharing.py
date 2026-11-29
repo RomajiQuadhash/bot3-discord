@@ -124,8 +124,12 @@ async def send_private(bot, i: Interaction, text: str, source: str, *, followup:
     `followup` is for a command that already told Discord it is thinking.
     """
     private = Private(text, source)
-    remember(bot, i.user.id, text, source)
-    options = {"ephemeral": True, "view": share_view(source), "allowed_mentions": discord.AllowedMentions.none()}
+    options = {"ephemeral": True, "allowed_mentions": discord.AllowedMentions.none()}
+    if getattr(i, "guild_id", None) is not None or getattr(i, "guild", None) is not None:
+        # In a direct message there is nobody else to show it to: no button,
+        # and nothing kept for /reveal.
+        remember(bot, i.user.id, text, source)
+        options["view"] = share_view(source)
     if len(text) > LIMIT:
         # Too long for one message: send it as a file. Sharing it posts the same file.
         options["file"] = discord.File(io.BytesIO(text.encode("utf-8")), filename="answer.md")

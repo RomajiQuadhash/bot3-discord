@@ -261,11 +261,36 @@ and restart. The bot then answers people who message it directly.
 - **Cost:** the bot writes one reply at a time. Private scenes queue with
   the server's.
 
-Slash commands exist only on the server. In a direct message a few typed
-commands stand in for them (`!start`, `!world`, `!pin`, `!unpin`, `!reserve`,
-`!release`, `!length`, `!status`, `!help`), each affecting that private scene only. `dm.command_prefix` changes
-the `!`, and leaving it empty turns them off. Nothing typed in a direct
-message can change the content setting: that stays the server's decision.
+**Commands there.** The bot's slash commands are registered with Discord
+once, for its server and for direct messages with it, and not for group
+chats or for anyone's own account. In a direct message:
+
+- `/rp start`, `world`, `pin`, `unpin`, `reserve`, `release`, `length`,
+  `style`, `status` and `characters` work, each on that private scene only,
+  and need no permission: the scene is the person's own. `/help` and
+  `/version` work too, and the owner's `/status`, `/add-version` and
+  `/shutdown`.
+- `/discuss`, `/correct`, `/collate`, `/guide` and everything under `/notes`
+  answer that they must be done on the server, whoever runs them.
+- `/rp respond` and `/rp content` say there is nothing to set. Nothing done
+  in a direct message can change the content setting: that stays the
+  owner's decision.
+- `/reveal` and the "Show everyone" button are not offered.
+
+Before any command runs, the bot checks the same thing it checks before
+answering a message: in a direct message, that direct messages are turned
+on and the person is a member of the server or on `DM_ALLOWED_IDS`. Anyone
+else is told privately that it is not set up for them. A command arriving
+from any other server is refused. The owner is always let through.
+
+The typed commands still work alongside (`!start`, `!world`, `!pin`,
+`!unpin`, `!reserve`, `!release`, `!length`, `!style`, `!status`, `!help`).
+`dm.command_prefix` changes the `!`, and leaving it empty turns them off.
+
+After an update that adds or changes a command, Discord can take a few
+minutes to show it; restarting the Discord app (Ctrl+R) fetches the list
+again. The bot's log says at start-up how many commands it registered and
+which are offered in direct messages.
 
 ## Scenes, and stepping out of character
 

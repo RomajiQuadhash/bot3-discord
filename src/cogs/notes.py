@@ -13,6 +13,7 @@ import discord
 from discord import Interaction, app_commands
 from discord.ext import commands
 
+import access
 import sharing
 from rp import notes
 from rp.collate import SPECIES_FILE, Collator
@@ -27,12 +28,16 @@ class Notes(commands.GroupCog, name="notes"):
         self.logger = logging.getLogger(__name__)
 
     async def _denied(self, i: Interaction) -> bool:
-        if i.user.guild_permissions.manage_messages or i.user.id == self.bot.dev_id:
+        if await access.server_only(i):
+            return True
+        if access.is_moderator(self.bot, i):
             return False
         await i.response.send_message("-# You do not have permission to do that.", ephemeral=True)
         return True
 
     async def _names(self, i: Interaction, current: str):
+        if access.in_dm(i):
+            return []  # nothing here works in a direct message, so nothing is offered
         sheets = self.docs.character_names()
         unfiled = [k for k in self.docs.species() if alias_key(k) not in {alias_key(s) for s in sheets}]
         names = sheets + unfiled + [f"world: {w}" for w in self.docs.world_names()] + ["world: general"]

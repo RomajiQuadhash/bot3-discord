@@ -32,6 +32,7 @@ from rp.collate import (
     parse_sheet,
     render_sheet,
 )
+import access
 from rp import notes as notes_tools
 from rp import ooc
 from rp.content import RESTRICTED_TEXT
@@ -865,7 +866,9 @@ class Collation(commands.Cog):
 
     @app_commands.command(name="collate", description="Read new messages now and update the notes.")
     async def collate(self, i: Interaction) -> None:
-        if not (i.user.guild_permissions.manage_messages or i.user.id == self.bot.dev_id):
+        if await access.server_only(i):
+            return
+        if not access.is_moderator(self.bot, i):
             await i.response.send_message("-# You do not have permission to do that.", ephemeral=True)
             return
         await i.response.defer(ephemeral=True, thinking=True)

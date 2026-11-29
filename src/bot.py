@@ -14,6 +14,7 @@ from discord.ext import commands
 
 import sharing
 from rp import content
+import access
 from services import host_events, keep_awake
 from services.folding import Folding, ModelLock
 from services.llama_server import LlamaServer, LlamaServerConfig
@@ -74,6 +75,12 @@ class Bot(commands.Bot):
             intents=intents,
             case_insensitive=True,
             description="A roleplay partner.",
+            # Commands are offered in the bot's server and in direct messages
+            # with it, and nowhere else: not in group chats, and not as an app
+            # a person attaches to their own account.
+            tree_cls=access.Tree,
+            allowed_contexts=discord.app_commands.AppCommandContext(guild=True, dm_channel=True, private_channel=False),
+            allowed_installs=discord.app_commands.AppInstallationType(guild=True, user=False),
         )
 
     @staticmethod
@@ -288,20 +295,33 @@ class Bot(commands.Bot):
         await self._sync_commands()
 
     async def _sync_commands(self) -> None:
-        # Register commands on the one server the bot serves; this is immediate,
-        # where global registration can take an hour to appear.
-        guild = discord.Object(id=self.guild_id)
+        # Commands are registered once, with Discord itself, which is the only
+        # kind of registration that shows in a direct message. access.Tree
+        # decides who may run them and where.
         try:
-            self.tree.copy_global_to(guild=guild)
-            synced = await self.tree.sync(guild=guild)
-            self.logger.info(f"Synced {len(synced)} application commands")
-        except discord.Forbidden:
-            self.logger.error(
-                "Could not register slash commands: the bot is not in the server, or was "
-                "invited without the applications.commands scope. Replies still work."
+            synced = await self.tree.sync()
+            in_dms = sorted(
+                c.name for c in synced if getattr(c.allowed_contexts, "dm_channel", None) is not False
+            )
+            self.logger.info(
+                f"Synced {len(synced)} application commands; offered in direct messages too: {', '.join(in_dms) or 'none'}"
             )
         except discord.HTTPException as e:
             self.logger.error(f"Failed to sync commands: {e}")
+            return
+        # Earlier versions registered the commands to the server alone. Those
+        # copies are taken away, or every command would show twice there.
+        guild = discord.Object(id=self.guild_id)
+        try:
+            self.tree.clear_commands(guild=guild)
+            await self.tree.sync(guild=guild)
+        except discord.Forbidden:
+            self.logger.error(
+                "Could not tidy the server's own copies of the slash commands: the bot is not in the "
+                "server, or was invited without the applications.commands scope. Replies still work."
+            )
+        except discord.HTTPException as e:
+            self.logger.error(f"Failed to tidy the server's own copies of the commands: {e}")
 
     async def _show_online(self) -> None:
         if self.is_closed() or self.ws is None:

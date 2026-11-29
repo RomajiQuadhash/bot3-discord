@@ -152,7 +152,14 @@ class Interaction:
 
     def __init__(self, channel, *, user=MEMBER, name="Dana", moderator=False):
         self.channel, self.channel_id = channel, getattr(channel, "id", 0)
-        self.user = SimpleNamespace(id=user, display_name=name, guild_permissions=SimpleNamespace(manage_messages=moderator))
+        # A command run in a direct message has no server, and the person no roles there.
+        private = isinstance(channel, DM)
+        self.guild = None if private else SimpleNamespace(id=7)
+        self.guild_id = None if private else 7
+        self.type = discord.InteractionType.application_command
+        self.user = SimpleNamespace(id=user, display_name=name)
+        if not private:
+            self.user.guild_permissions = SimpleNamespace(manage_messages=moderator)
         self.text, self.private, self.view, self.file, self.message, self.modal = None, None, None, None, None, None
         self.followups, self.edits = [], []
         outer = self

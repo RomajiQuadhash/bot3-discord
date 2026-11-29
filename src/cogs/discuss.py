@@ -6,6 +6,7 @@ import logging
 from discord import Interaction, app_commands
 from discord.ext import commands
 
+import access
 import sharing
 from rp import correct
 from rp.discuss import build_messages, footer, gather
@@ -27,13 +28,15 @@ class Discuss(commands.Cog):
     def _allowed(self, i: Interaction) -> bool:
         if self.cfg.who == "everyone":
             return True
-        return i.user.guild_permissions.manage_messages or i.user.id == self.bot.dev_id
+        return access.is_moderator(self.bot, i)
 
     @app_commands.command(
         name="discuss", description="Ask what the bot knows about the world or a character. Not roleplay."
     )
     @app_commands.describe(question="Your question, in plain words")
     async def discuss(self, i: Interaction, question: str) -> None:
+        if await access.server_only(i):
+            return
         if not self._allowed(i):
             await i.response.send_message("-# You do not have permission to do that.", ephemeral=True)
             return

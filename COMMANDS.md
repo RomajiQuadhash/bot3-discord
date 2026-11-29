@@ -100,24 +100,31 @@ privately by sending it a direct message.
 - A direct message belongs to no world. Any character can be there.
 - Nothing you write there is added to the bot's notes, and the text of its
   replies is not kept in its log.
-- Slash commands do not work in direct messages. A few typed ones stand in
-  for them; send one as a message of its own:
+- Some slash commands work there, each for your private scene only. The
+  same things can be typed as a message of their own, beginning with `!`:
 
-  | Type | What it does |
-  |---|---|
-  | `!help` | Lists these. |
-  | `!start [opening]` | Starts a new scene. With an opening the bot answers it; without, your next message opens the scene. |
-  | `!world <name>` | Sets the world this private scene is in, so the bot uses that world's notes. `!world` alone lists the worlds, and `!world none` clears it. |
-  | `!pin <character>` | Makes the bot speak as that one character. |
-  | `!unpin` | Lets it choose the speaker from the scene again. |
-  | `!reserve <character>` | Keeps that character for you: the bot does not play them in this scene. |
-  | `!release [character]` | Gives one back, or all of them with no name. |
-  | `!length <auto, brief, short, medium, long>` | How long its replies are. |
-  | `!style <strict, loose, freeform, default>` | How closely it keeps to its notes in this private scene. |
-  | `!status` | Shows the setup of this private scene. |
+  | Slash command | Typed | What it does |
+  |---|---|---|
+  | `/help` | `!help` | Lists these. |
+  | `/rp start [opening]` | `!start [opening]` | Starts a new scene. With an opening the bot answers it; without, your next message opens the scene. |
+  | `/rp world [name]` | `!world <name>` | Sets the world this private scene is in, so the bot uses that world's notes. With no name it lists the worlds, and `none` clears it. |
+  | `/rp pin <character>` | `!pin <character>` | Makes the bot speak as that one character. |
+  | `/rp unpin` | `!unpin` | Lets it choose the speaker from the scene again. |
+  | `/rp reserve <character>` | `!reserve <character>` | Keeps that character for you: the bot does not play them in this scene. |
+  | `/rp release [character]` | `!release [character]` | Gives one back, or all of them with no name. |
+  | `/rp length` | `!length <auto, brief, short, medium, long>` | How long its replies are. |
+  | `/rp style` | `!style <strict, loose, freeform, default>` | How closely it keeps to its notes in this private scene. |
+  | `/rp status` | `!status` | Shows the setup of this private scene. |
+  | `/rp characters`, `/version` | | As on the server. |
 
-  They are answered in small print and are not part of the scene. Anything
-  else that happens to start with `!` is taken as roleplay.
+  In a direct message the scene is yours, so these need no permission. They
+  are answered in small print or privately and are not part of the scene.
+  Anything else that happens to start with `!` is taken as roleplay.
+- The commands that work on the notes the whole server shares do not run
+  there: `/discuss`, `/correct`, `/collate`, `/guide` and everything under
+  `/notes` answer that they must be done on the server. `/rp respond` and
+  `/rp content` have nothing to set in a direct message, and `/reveal` is not
+  offered: there is nobody else to show.
 - `-|-` starts a new scene here too.
 - The bot writes one reply at a time, for everyone, so a busy server makes
   for a slower private scene and the other way round.
@@ -171,10 +178,11 @@ Every answer is private: only you see it, until you choose to share it (see
 
 | Command | What it does |
 |---|---|
-| `/help` | A short list of the commands, and a link to this page. |
+| `/help` | A short list of the commands, and a link to this page. In a direct message it lists only what works there. |
 | `/discuss <question>` | Answers a question about the world or a character from the bot's notes, in plain prose. Not roleplay. Expect to wait up to a minute. |
-| `/reveal` | Posts the last private answer the bot gave you in the channel, for everyone. |
+| `/reveal` | Posts the last private answer the bot gave you in the channel, for everyone. On the server only. |
 | `/rp start [opening]` | Starts a new scene in this channel (see "Roleplaying with it" above). Where replies have been turned off, only a moderator can start one. |
+| `/rp world [name]` | In a direct message, sets the world the private scene is in. On the server a scene's world is its channel group, and this command says so. |
 | `/rp reserve <character>` | Keeps a character for the players: the bot does not play them for the rest of the scene. Announced in the channel. |
 | `/rp release [character]` | Lets the bot play that character again. With no name, every character kept for the players here. |
 | `/rp status` | Whether the bot roleplays in this channel, how it is set up here, whether the roleplay is paused, and whether restricted notes are used here. Works in any channel. |

@@ -5,6 +5,7 @@ import discord
 from discord import Interaction, app_commands
 from discord.ext import commands
 
+import access
 import sharing
 
 
@@ -13,7 +14,12 @@ class Reveal(commands.Cog):
         self.bot = bot
 
     @app_commands.command(name="reveal", description="Show everyone the last private answer the bot gave you.")
+    # Not offered in a direct message: there is nobody there to show.
+    @app_commands.allowed_contexts(guilds=True, dms=False, private_channels=False)
     async def reveal(self, i: Interaction) -> None:
+        if access.in_dm(i):
+            await i.response.send_message("-# That is for the server: there is nobody else here to show.", ephemeral=True)
+            return
         private = sharing.last(self.bot, i.user.id)
         if private is None:
             await i.response.send_message(

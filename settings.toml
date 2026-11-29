@@ -201,12 +201,13 @@ character_observed_limit = 4
 # members of its server who message it directly, or only the people listed in
 # DM_ALLOWED_IDS in .env if that is set. A direct message belongs to no world,
 # is never read into the notes, and the text of its replies is not written to
-# the output file. Slash commands are not available there.
+# the output file. The /rp commands work there for that private scene; the
+# commands that work on the shared notes do not.
 enabled = false
-# Slash commands cannot be used in a direct message, so a few typed ones stand
-# in for them there: a message that begins with this and a command's name, such
-# as "!world Name", "!pin Name", "!unpin", "!length short", "!status", "!help".
-# Empty turns them off.
+# The same things can be typed in a direct message instead of using a slash
+# command: a message that begins with this and a command's name, such as
+# "!world Name", "!pin Name", "!unpin", "!length short", "!status", "!help".
+# Empty turns the typed ones off.
 command_prefix = "!"
 
 [content]

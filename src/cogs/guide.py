@@ -13,6 +13,8 @@ import time
 import discord
 from decouple import config
 from discord import Interaction, app_commands
+
+import access
 from discord.ext import commands, tasks
 
 from rp.docs import DocsStore
@@ -74,7 +76,9 @@ class Guide(commands.Cog):
 
     @app_commands.command(name="guide", description="Post the current world and character guide now.")
     async def guide(self, i: Interaction) -> None:
-        if not (i.user.guild_permissions.manage_messages or i.user.id == self.bot.dev_id):
+        if await access.server_only(i):
+            return
+        if not access.is_moderator(self.bot, i):
             await i.response.send_message("-# You do not have permission to do that.", ephemeral=True)
             return
         await i.response.defer(ephemeral=True, thinking=True)

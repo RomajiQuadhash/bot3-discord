@@ -36,8 +36,7 @@ and rebuilt around local roleplay.
   it has on file, with undo. Your corrections outrank what it gathered and
   survive a rebuild. See [COMMANDS.md](COMMANDS.md#correcting-its-notes).
 - **Private scenes.** Optionally, members of the server can roleplay with it
-  in a direct message, with a few typed commands to set the world or the
-  speaker. Nothing from there reaches the shared notes or the reply log. See [OPERATIONS.md](OPERATIONS.md#roleplay-in-direct-messages).
+  in a direct message, with commands to set the world or the speaker. Nothing from there reaches the shared notes or the reply log. See [OPERATIONS.md](OPERATIONS.md#roleplay-in-direct-messages).
 - **Material that is not for every channel.** Notes can be restricted, one at
   a time, for a whole channel or world, or by the model's own judgement, and
   are then only used where the server allows: age-restricted channels,
@@ -126,12 +125,14 @@ in with the first's.
 So the bot is built to stay in its one server:
 
 - It serves only the server named in `GUILD_ID`. Messages from any other
-  server are ignored, and its commands are registered in that server alone.
+  server are ignored, and a command run in any other server is refused.
 - It reads only that server's channels, and only the ones you list.
 - In direct messages it answers only people who are members of that server,
   or only the people listed in `DM_ALLOWED_IDS` if you set that. It asks
   Discord whether the person is a member; anyone else gets one short
-  refusal and is then ignored.
+  refusal and is then ignored. Commands run in a direct message pass the
+  same check, and the ones that work on the shared notes do not run there
+  at all.
 - If it finds itself in another server, at start-up or when someone adds
   it, it leaves, and says so in its log. It will not leave anything while it
   cannot see its own server, in case `GUILD_ID` is mistyped.

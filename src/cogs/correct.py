@@ -7,6 +7,7 @@ import discord
 from discord import Interaction, app_commands
 from discord.ext import commands
 
+import access
 from rp import correct, notes
 from rp.cast import find_characters
 from rp.collate import parse_json_reply
@@ -50,7 +51,9 @@ class Correct(commands.Cog):
     @app_commands.command(name="correct", description="Fix the notes behind your last /discuss answer, in plain words.")
     @app_commands.describe(correction="What was wrong, and what is right. One or two sentences.")
     async def correct(self, i: Interaction, correction: str) -> None:
-        if not (i.user.guild_permissions.manage_messages or i.user.id == self.bot.dev_id):
+        if await access.server_only(i):
+            return
+        if not access.is_moderator(self.bot, i):
             await i.response.send_message(
                 "-# Correcting the notes needs the Manage Messages permission. Tell a moderator what is wrong.",
                 ephemeral=True)

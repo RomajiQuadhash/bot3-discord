@@ -17,6 +17,7 @@ import discord
 from discord import Interaction, app_commands
 from discord.ext import commands
 
+import access
 import sharing
 from rp import content, ooc
 from rp.cast import NARRATOR, decide, mention_position, names_kind, same_character, same_name
@@ -818,7 +819,33 @@ class Roleplay(commands.GroupCog, name="rp"):
 
     # --- commands ------------------------------------------------------------
     def _may_configure(self, i: Interaction) -> bool:
-        return i.user.guild_permissions.manage_messages or i.user.id == self.bot.dev_id
+        # A direct message is the person's own scene, so its setup is theirs.
+        # In the server it takes a moderator.
+        return access.in_dm(i) or access.is_moderator(self.bot, i)
+
+    async def _dm_channel(self, i: Interaction):
+        """The direct-message channel a command was run in."""
+        channel = i.channel
+        return channel if isinstance(channel, discord.DMChannel) else await i.user.create_dm()
+
+    async def _world_autocomplete(self, i: Interaction, current: str):
+        names = [n for n in [*self.docs.world_names(), "none"] if current.lower() in n.lower()]
+        return [app_commands.Choice(name=n[:100], value=n[:100]) for n in names[:25]]
+
+    @app_commands.command(description="In a direct message: set the world this scene is in.")
+    @app_commands.describe(name="A world, or none to clear it. Leave empty to see which worlds there are.")
+    @app_commands.autocomplete(name=_world_autocomplete)
+    async def world(self, i: Interaction, name: str = "") -> None:
+        if not access.in_dm(i):
+            await i.response.send_message(
+                "-# On the server, a scene's world is the channel group it is in. `/rp world` is for direct messages.",
+                ephemeral=True)
+            return
+        channel = await self._dm_channel(i)
+        await i.response.send_message(
+            f"-# {self._run_dm_command(channel, 'world', ' '.join(name.split()))}"[:1900],
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
 
     async def _denied(self, i: Interaction) -> bool:
         if self._may_configure(i):
@@ -894,6 +921,10 @@ class Roleplay(commands.GroupCog, name="rp"):
     @app_commands.command(description="Set when the bot replies in this channel.")
     @app_commands.choices(mode=RESPOND_CHOICES)
     async def respond(self, i: Interaction, mode: app_commands.Choice[str]) -> None:
+        if access.in_dm(i):
+            await i.response.send_message(
+                "-# In a direct message I answer every message, so there is nothing to set here.", ephemeral=True)
+            return
         if await self._denied(i):
             return
         settings = self.docs.channel(i.channel_id)
@@ -904,11 +935,12 @@ class Roleplay(commands.GroupCog, name="rp"):
     @app_commands.command(name="start", description="Start a new scene here. Give an opening and I answer it.")
     @app_commands.describe(opening="How the scene opens. Leave empty and the next message here opens it instead.")
     async def start(self, i: Interaction, opening: str = "") -> None:
-        if not self._in_scope(i.channel):
+        private = access.in_dm(i)
+        if not private and not self._in_scope(i.channel):
             await i.response.send_message("-# This channel is not set up for roleplay.", ephemeral=True)
             return
         settings = self.docs.channel(i.channel_id)
-        if settings.respond == "off":
+        if not private and settings.respond == "off":
             # Starting a scene turns replies on, which is a moderator's call
             # where they have been turned off.
             if not self._may_configure(i):
@@ -927,11 +959,18 @@ class Roleplay(commands.GroupCog, name="rp"):
         )
         await i.response.send_message(notice[:2000], allowed_mentions=discord.AllowedMentions.none())
         sent = await i.original_response()
-        self._begin_scene(i.channel, i.user.display_name, opening, sent.id)
+        channel = await self._dm_channel(i) if private else i.channel
+        self._begin_scene(channel, i.user.display_name, opening, sent.id)
 
     @app_commands.command(name="content", description="Lift or re-enable the restriction on restricted notes in this channel.")
     @app_commands.choices(mode=CONTENT_CHOICES)
     async def content_level(self, i: Interaction, mode: app_commands.Choice[str]) -> None:
+        if access.in_dm(i):
+            # Otherwise anyone could lift the limit for themselves.
+            await i.response.send_message(
+                "-# Whether restricted notes are used in direct messages is the owner's setting. It cannot be "
+                "changed from here.", ephemeral=True)
+            return
         if await self._denied(i):
             return
         settings = self.docs.channel(i.channel_id)
@@ -942,6 +981,10 @@ class Roleplay(commands.GroupCog, name="rp"):
 
     @app_commands.command(description="Show the roleplay setup for this channel.")
     async def status(self, i: Interaction) -> None:
+        if access.in_dm(i):
+            channel = await self._dm_channel(i)
+            await i.response.send_message(f"-# {self._run_dm_command(channel, 'status', '')}"[:1900], ephemeral=True)
+            return
         settings = self.docs.channel(i.channel_id)
         # The content level matters everywhere a command can be run, not only
         # where the bot roleplays: /discuss follows it too.

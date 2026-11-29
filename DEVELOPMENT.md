@@ -65,6 +65,7 @@ src/
   settings.py             reads settings.toml and settings.local.toml
   stop.py                 what stop.bat runs: leaves a stop request and waits for the bot to take it
   sharing.py              private answers with a "Show everyone" button, kept for /reveal
+  access.py               who may run a command and where: the server, direct messages, moderators
   cogs/                   everything that touches Discord; one file per feature
     roleplay.py           replying in a scene, and the /rp commands
     collation.py          reading the server into notes, and /collate
@@ -81,6 +82,7 @@ src/
     cast.py               who speaks: name matching and the casting decision
     prompt.py             building the prompt, and reading the speaker off a reply
     length.py             choosing a reply length that fits the time budget
+    helptext.py           the one table of commands that /help is built from
     docs.py               reading the docs folder (DocsStore)
     collate.py            turning messages into notes (Collator), and the sheet format
     notes.py              corrections: remove, move, edit, undo, restore, merge
@@ -175,12 +177,12 @@ names a server, a channel or a person belongs in `.env`, never in
 ### Slash commands
 
 Every file in `src/cogs` is loaded at start-up by `Bot._load_extensions`,
-and the commands are registered on the one server by `Bot._sync_commands`.
+and the commands are registered by `Bot._sync_commands`, once, for the server and for direct messages.
 There is no list to add a new file to.
 
 | Command | File | Function |
 |---|---|---|
-| `/help` | `cogs/help.py` | `Help.show_help`; the text is `SUMMARY`, the link is `help.url` in settings |
+| `/help` | `cogs/help.py` | `Help.show_help`; the text is built from the table `ROWS` in `rp/helptext.py`, the link is `help.url` in settings |
 | `/rp respond`, `length`, `pin`, `unpin`, `status`, `characters`, `content` | `cogs/roleplay.py` | methods of the same names on `Roleplay` (`content_level` for `/rp content`) |
 | `/notes show`, `remove`, `restrict`, `undo`, `removed`, `restore`, `move`, `edit`, `add`, `merge`, `duplicates`, `rebuild` | `cogs/notes.py` | methods of the same names on `Notes`; the work is in `rp/notes.py` |
 | `/collate` | `cogs/collation.py` | `Collation.collate` |
@@ -206,7 +208,13 @@ To add a command:
    it adds the "Show everyone" button and makes `/reveal` work for it.
 4. Restart. The new command appears at once, because registration is per
    server.
-5. Add it to `SUMMARY` in `cogs/help.py` and to COMMANDS.md.
+5. Add a row for it to `ROWS` in `rp/helptext.py`, saying whether it works in a direct message, and
+   add it to COMMANDS.md. A test fails until every command has a row.
+6. Decide what it does in a direct message. Commands are registered for the server and for direct
+   messages alike (`Bot._sync_commands`), and `access.Tree` has already checked that the person may use
+   the bot there. A command that works on the shared notes begins with `access.server_only(i)`; one
+   that needs a moderator uses `access.is_moderator`, never `guild_permissions` directly, which does
+   not exist in a direct message.
 
 ### A message arrives, and the bot replies
 
