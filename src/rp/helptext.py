@@ -42,8 +42,8 @@ ROWS = (
          "/notes undo", "/notes removed", "/notes restore"), "see and correct what it has on file.", MODERATOR),
     Row(("/notes duplicates", "/notes merge"), "one character filed under two names.", MODERATOR),
     Row(("/notes species", "/notes kind"), "names that are a kind of creature, not a character.", MODERATOR),
-    Row(("/collate", "/notes rebuild", "/guide"),
-        "read new messages now, re-read the descriptions, post the guide.", MODERATOR),
+    Row(("/collate", "/notes rebuild", "/notes sample", "/guide"),
+        "read new messages now, re-read the descriptions, try a sample, post the guide.", MODERATOR),
     Row(("/status", "/add-version", "/shutdown"),
         "what the bot is doing now, record a new version, stop it safely.", OWNER, dm=True),
 )

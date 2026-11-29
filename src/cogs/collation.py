@@ -39,7 +39,7 @@ from rp import ooc
 from rp.content import RESTRICTED_TEXT
 from rp.docs import DocsStore
 from rp.progress import Progress, summary_line
-from rp.rules import ChannelRules, Rule
+from rp.rules import ChannelRules, Rule, normalise
 from settings import resolve_path
 
 
@@ -111,6 +111,7 @@ class Collation(commands.Cog):
             # After the read itself: any queued one-off job, then put right
             # anything a new or edited channel rule says was filed wrongly.
             await self._after_scan_tasks()
+            await self._carry_on_sample()  # one that a restart interrupted
             await self.apply_rule_changes()
             await self.apply_restrictions()
             await self.review_content()
@@ -759,6 +760,144 @@ class Collation(commands.Cog):
             source = self.docs.root / "state" / name
             if source.exists():
                 shutil.copy2(source, folder / "state" / name)
+
+    # --- a sample, for comparing note-takers -----------------------------------
+    @staticmethod
+    def sample_label(text: str) -> str:
+        """A folder name for a sample: what was asked for, made safe, or the date and time."""
+        kept = "".join(c if c.isalnum() or c in "-_" else "-" for c in text.strip().lower()).strip("-")[:40]
+        return kept or time.strftime("sample-%Y-%m-%d-%H%M")
+
+    def start_sample(self, where: str, limit: int, label: str) -> str:
+        """Begin a sample in the background. Returns its label, or '' if it cannot start now."""
+        label = self.sample_label(label)
+        record = self.docs.root / "samples" / label / "done.json"
+        if self._running.locked() or (record.exists() and json.loads(record.read_text(encoding="utf-8")).get("finished")):
+            return ""
+        request = {"where": where, "limit": limit, "label": label}
+        (self.docs.root / "state" / "sample.json").write_text(json.dumps(request), encoding="utf-8")
+        self._sample_task = asyncio.create_task(self._carry_on_sample())
+        return label
+
+    async def _carry_on_sample(self) -> None:
+        """Run the sample that was asked for, if there is one, and tell the owner how it went."""
+        if not (self.docs.root / "state" / "sample.json").exists():
+            return
+        try:
+            await self._tell_owner(await self.sample())
+        except Exception:
+            self.logger.exception("The sample read failed")
+
+    async def sample(self) -> str:
+        """Take notes from part of the server into a side folder, and leave the bot's own notes alone.
+
+        For comparing note-taking models: the same messages can be read by
+        each in turn, into a folder apiece under samples/, and the sheets set
+        side by side. The folder starts with no notes at all, only the names
+        of the species and the lists of what names mean, so every note in it
+        was taken by the model in use. Nothing is put into the live notes and
+        no checkpoint moves. A restart carries on from the last finished batch.
+        """
+        request_path = self.docs.root / "state" / "sample.json"
+        request = json.loads(request_path.read_text(encoding="utf-8"))
+        label, limit = request["label"], int(request.get("limit") or 0)
+        places = {normalise(part) for part in request.get("where", "").split(",") if part.strip()}
+        async with self._running:
+            self._begin("Taking a sample of notes into a side folder")
+            folder = self.docs.root / "samples" / label
+            record_path = folder / "done.json"
+            fresh = not record_path.exists()
+            side_docs = DocsStore(folder)
+            if fresh:
+                # Known by name alone here, so that a species is not made a character of.
+                for name in self.docs.species():
+                    side_docs.set_species(name, True)
+                record = {"sources": [], "partial": {}, "read": 0, "notes": 0, "seconds": 0.0}
+                self._save_record(record_path, record)
+            else:
+                record = json.loads(record_path.read_text(encoding="utf-8"))
+            self._lend_name_lists(folder)
+            side = Collator(side_docs, self._notes_llm(), self.cfg)
+            side.shared_names = list(getattr(self.collator, "shared_names", []))
+
+            # Decide what is in the sample before any of it is read with the model.
+            self._job_detail = "Counting the messages in the sample."
+            rules = self.rules.load()
+            first_read = self._first_read()
+            plan, total = [], 0
+            for kind in ("canon", "lore"):
+                for channel_id in self._sources()[kind]:
+                    for source in await self._expand(channel_id):
+                        rule = self._rule_for(rules, source)
+                        if rule.skip or (places and not places & {normalise(n) for n in self._names_of(source) if n}):
+                            continue
+                        try:
+                            messages, _ = await self._new_messages(
+                                source, kind, from_start=True, since=first_read.get(source.name) if kind == "lore" else None
+                            )
+                        except discord.HTTPException as exc:
+                            self.logger.warning(f"Cannot read a source for the sample: {exc}")
+                            continue
+                        if limit:
+                            messages = messages[: max(0, limit - total)]
+                        if messages:
+                            plan.append((kind, source, rule, messages))
+                            total += len(messages)
+            self.logger.info(f"Sample {label}: {total} messages from {len(plan)} channels or threads")
+
+            read, notes = record["read"], record["notes"]
+            began, read_at_start = time.time(), read
+            for kind, source, rule, messages in plan:
+                if source.id in record["sources"]:
+                    continue
+                already = record["partial"].get(str(source.id), 0)
+                for chunk in chunk_messages([m for m in messages if m.id > already], self.cfg.chunk_chars):
+                    started = time.time()
+                    added = await self._politely(
+                        lambda chunk=chunk, rule=rule, kind=kind: side.ingest(chunk, kind, rule)
+                    )
+                    read += len(chunk)
+                    notes += added["characters"] + added["world"]
+                    record["seconds"] += time.time() - started
+                    record["partial"][str(source.id)] = chunk[-1].id
+                    record["read"], record["notes"] = read, notes
+                    self._save_record(record_path, record)
+                    done_now = read - read_at_start
+                    left = (total - read) * (time.time() - began) / done_now if done_now and read < total else None
+                    about = f" About {status.duration(left)} left." if left is not None else ""
+                    share = int(100 * read / total) if total else 100
+                    self._job_detail = f"{read} of {total} messages read ({share}%), {notes} notes so far.{about}"
+                    self.logger.info(f"Sample {label}: {read} of {total} messages read, {notes} notes so far")
+                record["sources"].append(source.id)
+                record["partial"].pop(str(source.id), None)
+                self._save_record(record_path, record)
+
+            model = getattr(self._notes_llm(), "model", "") or "the reply model"
+            sheets = len(side_docs.character_names())
+            facts = [
+                f"Sample: {label}",
+                f"Model: {model}",
+                f"Taken from: {request.get('where') or 'everywhere the bot reads'}",
+                f"Most messages to read: {limit or 'no limit'}",
+                f"Messages read: {read}",
+                f"Notes taken: {notes}",
+                f"Character sheets: {sheets}",
+                f"Species with notes: {len(side_docs.species_names())}",
+                f"Worlds: {len(side_docs.world_names())}",
+                f"Time spent with the model: {status.duration(record['seconds'])}",
+                f"Finished: {time.strftime('%Y-%m-%d %H:%M')}",
+            ]
+            (folder / "summary.txt").write_text("\n".join(facts) + "\n", encoding="utf-8")
+            record["finished"] = True
+            self._save_record(record_path, record)
+            request_path.unlink(missing_ok=True)
+            summary = (
+                f"The sample \"{label}\" is done: {read} messages read with {model}, {notes} notes taken onto "
+                f"{sheets} character sheets, in {status.duration(record['seconds'])} with the model. It is in "
+                f"samples/{label} in the docs folder. My own notes were not changed."
+            )
+            self.logger.info(summary)
+            return summary
 
     @staticmethod
     def _save_record(path: Path, record: dict) -> None:

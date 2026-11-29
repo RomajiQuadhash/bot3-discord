@@ -337,6 +337,39 @@ class Notes(commands.GroupCog, name="notes"):
              "-# Queued. The bot rebuilds its notes from the description channels after its next "
              "routine read, and posts a line here when it has finished."), ephemeral=True)
 
+    @app_commands.command(description="Take notes from part of the server into a side folder, to compare note-taking models.")
+    @app_commands.describe(
+        where="Channels, forums or channel groups to read, by name, with commas between. Empty: everywhere I read.",
+        limit="The most messages to read. 0 for no limit.",
+        label="A name for this sample's folder, such as the model's name. Empty: the date and time.",
+    )
+    async def sample(
+        self, i: Interaction, where: str = "", limit: app_commands.Range[int, 0, 5000] = 200, label: str = ""
+    ) -> None:
+        if await self._denied(i):
+            return
+        collation = self.bot.get_cog("Collation")
+        if collation is None:
+            await i.response.send_message("-# Note-taking is not running, so I cannot do that now.", ephemeral=True)
+            return
+        if collation.busy_with():
+            await i.response.send_message(
+                f"-# I am in the middle of another job ({collation.busy_with().lower()}). Try again when it is done.",
+                ephemeral=True)
+            return
+        started = collation.start_sample(where, limit, label)
+        if not started:
+            await i.response.send_message(
+                f"-# There is already a finished sample called `{collation.sample_label(label)}`. Give this one "
+                "another label.", ephemeral=True)
+            return
+        await i.response.send_message(
+            f"-# Started the sample `{started}`. I read "
+            + (f"up to {limit} messages" if limit else "every message")
+            + (f" from {where}" if where.strip() else " from everywhere I read")
+            + f" and take notes into `samples/{started}` in the docs folder. My own notes are not touched. "
+            "`/status` shows how far along it is, and I send you a direct message when it is done.", ephemeral=True)
+
 
 async def setup(bot: commands.Bot) -> None:
     await bot.add_cog(Notes(bot))

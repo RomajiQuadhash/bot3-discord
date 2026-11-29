@@ -132,6 +132,8 @@ of it is ever committed.
 | `logs/bot.log` | The log: counts, timings, errors, never message text | `Bot._log_to_file` |
 | `progress.html`, `state/progress.json` | Progress of a long read | `rp/progress.py` |
 | `tidy-report.md` | Every note the bot itself moved or removed | `Collator._report` |
+| `samples/<label>/` | Notes taken apart from the live ones, to compare note-taking models: sheets, `summary.txt`, and `done.json` (how far it got) | `Collation.sample` |
+| `state/sample.json` | The sample asked for and not yet finished, so a restart carries on with it | `Collation.start_sample`, `_carry_on_sample` |
 | `_superseded/` | Sheets as they were before each bulk change, and merged-away sheets | `Collation._backup_sheets`, `merge_sheets` |
 | `state/checkpoint.json` | Last message read in each channel and thread | `Collator.save_checkpoint` |
 | `state/provenance.jsonl` | Which channel each note came from | `Collator._record_origin` |

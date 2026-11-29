@@ -326,6 +326,7 @@ Things to know when using them:
 | `/collate` | Reads new messages now instead of waiting for the next check. |
 | `/notes rebuild` | Re-reads the description channels from scratch, for when descriptions were edited or deleted. It starts after the bot's next check and can take a long while. Roleplay notes, your own notes and anything you removed are kept. |
 | `/notes rebuild everything: True` | Reads the roleplay channels again as well, and replaces the notes taken from roleplay with what that gives, under today's rules: channels since excluded are not read, and out-of-character talk and scene markers are handled as they are now. It takes many hours. The bot says in its status channel when it starts and when it has finished, and keeps answering from the old notes until then. Your own notes and anything you removed are kept. |
+| `/notes sample [where] [limit] [label]` | Takes notes from part of the server into a folder of their own, `samples/<label>` in the docs folder, and leaves the bot's notes as they are. For comparing note-taking models: run it once with each, with the same `where` and `limit` and a different `label`. `where` is one or more channels, forums or channel groups by name, with commas between; empty means everywhere the bot reads. `limit` is the most messages to read (200 unless you say; 0 for no limit). It sends you a direct message when it is done. |
 | `/guide` | Posts the bot's digest of its notes now, if a channel has been set for it. |
 
 ## Commands for the owner

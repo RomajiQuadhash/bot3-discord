@@ -406,6 +406,40 @@ service is a different thing, and this setting is not meant for one.
 `/status` names the note-taking model when there is one. After changing the
 model, `/notes rebuild everything: True` takes all the notes again with it.
 
+### Comparing two note-takers on a sample
+
+Before a model takes all the notes, it can take a few into a folder of its
+own, where they can be read beside another model's.
+
+1. `/notes sample where: <a channel group> limit: 200 label: current`
+   with the model in use now.
+2. Point `[notes_llm]` at the other model and restart the bot.
+3. The same command again with another label, such as the model's name.
+4. Compare `samples/current` and `samples/<the other label>` in the docs
+   folder: the same sheets, taken from the same messages. `summary.txt` in
+   each says which model took them, how many messages were read, how many
+   notes and sheets came of it, and how long the model spent.
+
+What to know about a sample:
+
+- **It changes nothing else.** The bot's notes are not touched, and no
+  message counts as read because a sample read it.
+- **It starts with no notes.** The folder is given the names of the species
+  and the lists of which names are people or words of the setting, so notes
+  are filed as they would be for real. Every note in it was taken by the
+  model in use, with nothing on file to lean on.
+- **What is read.** Description channels first, then roleplay, oldest
+  first, until the limit. `where` narrows it to the channels, forums or
+  channel groups named. One world's channel group is a good sample: the
+  same names keep coming back, which is where a careless note-taker goes
+  wrong. If that world's descriptions are kept in a channel outside the
+  group, name that channel as well.
+- **It is slow in the same way a read is.** `/status` shows how far along
+  it is. A restart carries on from the last finished batch. Routine reads
+  wait until it is done.
+- **A label is used once.** A finished sample keeps its folder; delete the
+  folder by hand to use the name again.
+
 ## Folding@home in the idle time
 
 With `folding.enabled = true` in `settings.local.toml`, the bot lets a
