@@ -256,3 +256,76 @@ def test_pausing_a_direct_message_is_said_in_words(docs, notes_on_file):
         await say(cog, channel, "---")
         assert channel.sent[-1] == "-# Back in character, in a new scene."
     run(go())
+
+
+# --- characters kept for the players ---------------------------------------------
+def test_a_reserved_character_is_left_to_the_players(docs, notes_on_file):
+    async def go():
+        cog, model = make_roleplay(docs)
+        channel = Channel(1)
+        i = Interaction(channel)
+        await rpc.Roleplay.reserve.callback(cog, i, character="wren")
+        assert i.private is False and i.text.startswith("-# I will not play **Wren** in this scene.")
+        await say(cog, channel, "Wren, is the lamp lit?")
+        assert model.prompts == [], "her name alone draws no reply now"
+        model.text = 'Rook: "Not since the tide turned."'
+        await say(cog, channel, "Rook, have you seen Wren?")
+        assert channel.sent[-1].startswith("**Rook**") and model.next_turn == "Rook"
+        assert "Wren (a player's character" in model.system and "### Wren\n" not in model.system
+        status = Interaction(channel)
+        await rpc.Roleplay.status.callback(cog, status)
+        assert "never played by me in this scene: Wren" in status.text
+        again = Interaction(channel)
+        await rpc.Roleplay.release.callback(cog, again, character="Wren")
+        assert again.text == "-# I may play **Wren** again." and docs.channel(1).reserved == []
+    run(go())
+
+
+def test_a_reply_written_as_a_reserved_character_is_dropped(docs, notes_on_file):
+    async def go():
+        cog, model = make_roleplay(docs)
+        channel = Channel(1)
+        await rpc.Roleplay.reserve.callback(cog, Interaction(channel), character="Wren")
+        notices = len(channel.sent)
+        # The stand-in model always answers as Wren, whatever it was told.
+        await say(cog, channel, "Rook, have you seen her?")
+        assert len(model.prompts) == 1 and len(channel.sent) == notices
+    run(go())
+
+
+def test_every_way_of_starting_a_scene_releases_them(docs, notes_on_file):
+    async def go():
+        cog, _ = make_roleplay(docs)
+        channel = Channel(1)
+
+        async def reserve():
+            await rpc.Roleplay.reserve.callback(cog, Interaction(channel), character="Wren")
+            assert docs.channel(1).reserved == ["Wren"]
+
+        await reserve()
+        await say(cog, channel, "-|- Morning at the harbour.")
+        assert docs.channel(1).reserved == []
+        await reserve()
+        await say(cog, channel, "---")
+        assert docs.channel(1).reserved == ["Wren"], "a pause is not a new scene"
+        await say(cog, channel, "---")
+        assert docs.channel(1).reserved == []
+        await reserve()
+        await rpc.Roleplay.start.callback(cog, Interaction(channel), opening="")
+        assert docs.channel(1).reserved == []
+    run(go())
+
+
+def test_reserving_in_a_direct_message(docs, notes_on_file):
+    async def go():
+        cog, model = make_roleplay(docs)
+        channel = DM(5)
+        await say(cog, channel, "!reserve Somebody New")
+        assert channel.sent[-1].startswith("-# I will not play **Somebody New** in this scene.")
+        await say(cog, channel, "!reserve somebody new")
+        assert "already kept" in channel.sent[-1]
+        await say(cog, channel, "!status")
+        assert "never played by me in this scene: Somebody New" in channel.sent[-1]
+        await say(cog, channel, "!release")
+        assert docs.channel(5).reserved == [] and model.prompts == []
+    run(go())

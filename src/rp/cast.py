@@ -188,8 +188,14 @@ def decide(
     sticky_messages: int = 2,
     max_cast: int = 4,
     also: dict[str, str] | None = None,
+    reserved: list[str] | None = None,
 ) -> Casting:
     """`history` is a list of rp.prompt.SceneMessage, oldest first.
+
+    `reserved` names characters the bot must not play in this scene, whatever
+    the scene itself suggests: not as the speaker, not in the cast, and not
+    even when pinned or when the bot voiced them earlier. Naming one of them
+    does not call for a reply either.
 
     `also` maps a character's other names onto the name of their sheet, so
     that being addressed by an old or local name still reaches them.
@@ -207,6 +213,15 @@ def decide(
         """The sheet a name means, when it is one of a character's other names."""
         return next((sheet for old, sheet in also.items() if same_name(old, name)), name)
 
+    reserved = list(reserved or [])
+
+    def held(name: str) -> bool:
+        """Kept for the players in this scene, under this name or another of the character's names."""
+        mine = [name, *(old for old, sheet in also.items() if sheet == name)]
+        return any(same_name(n, r) for n in mine for r in reserved)
+
+    if pinned and held(pinned):
+        pinned = ""  # a claim by a player outranks the pin
     names = list(dict.fromkeys([*( [pinned] if pinned else [] ), *known_characters]))
 
     # A person who writes what a character does is playing that character,
@@ -225,10 +240,10 @@ def decide(
             mine = [name, *(old for old, sheet in also.items() if sheet == name)]
             if any(narrates(n, message.text) for n in mine):
                 written[name] = message.author
-    players = [*people, *written]
+    players = list(dict.fromkeys([*people, *written, *reserved]))
 
     def free(name: str) -> bool:
-        if name in written:
+        if name in written or held(name):
             return False
         # A person posting under one of a character's other names is playing them too.
         mine = [name, *(old for old, sheet in also.items() if sheet == name)]
@@ -272,6 +287,9 @@ def decide(
     elif last_voice and (conversing or mentioned):
         lead, reason = last_voice, "continuing the exchange"
     else:
+        lead, reason = "", "model chooses the speaker"
+    if lead and held(lead):
+        # The character who would have answered is a player's now.
         lead, reason = "", "model chooses the speaker"
 
     if respond == "always" or mentioned or replied_to or addressed:

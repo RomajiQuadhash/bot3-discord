@@ -44,6 +44,14 @@ tells it which one: it reads the recent messages and works it out.
   the opening out and the next message in the channel opens the scene, and
   is answered even if it names nobody. Either way the earlier scene is put
   aside and the channel is back in character.
+- **Keep a character to yourself with `/rp reserve`.** The bot already stays
+  away from a character you are plainly writing, but it has to work that out
+  from the scene. `/rp reserve <character>` settles it: the bot will not
+  speak or act as that character for the rest of the scene, even if someone
+  calls them by name, and a name on its own no longer draws a reply. The
+  bot still knows who they are, so its own characters can react to them.
+  `/rp release <character>` gives one back, `/rp release` alone gives all of
+  them back, and so does a new scene, however it is started.
 - **Start a new scene with `-|-`.** A message that begins with `-|-` tells
   the bot to disregard everything said before it. Whatever follows on the
   same message opens the new scene. Use it when a scene ends, so the old one
@@ -78,6 +86,8 @@ privately by sending it a direct message.
   | `!world <name>` | Sets the world this private scene is in, so the bot uses that world's notes. `!world` alone lists the worlds, and `!world none` clears it. |
   | `!pin <character>` | Makes the bot speak as that one character. |
   | `!unpin` | Lets it choose the speaker from the scene again. |
+  | `!reserve <character>` | Keeps that character for you: the bot does not play them in this scene. |
+  | `!release [character]` | Gives one back, or all of them with no name. |
   | `!length <auto, brief, short, medium, long>` | How long its replies are. |
   | `!status` | Shows the setup of this private scene. |
 
@@ -138,6 +148,8 @@ Every answer is private: only you see it, until you choose to share it (see
 | `/discuss <question>` | Answers a question about the world or a character from the bot's notes, in plain prose. Not roleplay. Expect to wait up to a minute. |
 | `/reveal` | Posts the last private answer the bot gave you in the channel, for everyone. |
 | `/rp start [opening]` | Starts a new scene in this channel (see "Roleplaying with it" above). Where replies have been turned off, only a moderator can start one. |
+| `/rp reserve <character>` | Keeps a character for the players: the bot does not play them for the rest of the scene. Announced in the channel. |
+| `/rp release [character]` | Lets the bot play that character again. With no name, every character kept for the players here. |
 | `/rp status` | Whether the bot roleplays in this channel, how it is set up here, whether the roleplay is paused, and whether restricted notes are used here. Works in any channel. |
 | `/rp characters` | The characters it has notes on. |
 | `/version` | The bot's current version and what changed in it. |

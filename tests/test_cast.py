@@ -163,3 +163,26 @@ def test_the_prompt_names_players_and_gives_their_notes_for_reference_only():
 def test_the_prompt_says_what_else_a_character_is_called():
     prompt = build_system_prompt({"Wren": "# Wren\n\n- keeps the light"}, [], also_known={"Wren": ["Alternate-Keeper"]})
     assert "Also goes by: Alternate-Keeper" in prompt
+
+
+# --- characters kept for the players ---------------------------------------------
+def test_a_reserved_character_is_never_the_bots():
+    history = scene(("Dana", "Wren, is the lamp lit?", False))
+    casting = decide(history, NAMES, reserved=["Wren"])
+    assert not casting.reply, "naming a reserved character calls for no reply"
+    both = decide(scene(("Dana", "Wren and Rook, is the lamp lit?", False)), NAMES, reserved=["Wren"])
+    assert both.reply and both.lead == "Rook" and "Wren" not in both.cast and "Wren" in both.players
+
+
+def test_reserving_outranks_a_pin_and_an_earlier_voice():
+    history = scene(("Dana", "Wren, is the lamp lit?", False), ("Wren", "It is.", True), ("Dana", "Good. And the oil?", False))
+    assert decide(history, NAMES).lead == "Wren"
+    held = decide(history, NAMES, reserved=["Wren"], pinned="Wren")
+    assert held.lead == "" and "Wren" not in held.cast
+
+
+def test_reserving_reaches_a_characters_other_names_but_not_a_longer_named_version():
+    also = {"Keeper": "Wren"}
+    assert not decide(scene(("Dana", "Keeper, are you in?", False)), NAMES, also=also, reserved=["Wren"]).reply
+    names = ["Ada", "Robo-Ada"]
+    assert decide(scene(("Dana", "Robo-Ada, report.", False)), names, reserved=["Ada"]).lead == "Robo-Ada"

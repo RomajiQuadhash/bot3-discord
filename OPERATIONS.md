@@ -252,8 +252,8 @@ and restart. The bot then answers people who message it directly.
   the server's.
 
 Slash commands exist only on the server. In a direct message a few typed
-commands stand in for them (`!world`, `!pin`, `!unpin`, `!length`, `!status`,
-`!help`), each affecting that private scene only. `dm.command_prefix` changes
+commands stand in for them (`!start`, `!world`, `!pin`, `!unpin`, `!reserve`,
+`!release`, `!length`, `!status`, `!help`), each affecting that private scene only. `dm.command_prefix` changes
 the `!`, and leaving it empty turns them off. Nothing typed in a direct
 message can change the content setting: that stays the server's decision.
 

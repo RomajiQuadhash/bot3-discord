@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -77,6 +77,9 @@ class ChannelSettings:
     scene_opening: str = ""
     scene_by: str = ""
     scene_open: bool = False
+    # Characters the bot must not play in the current scene, because a person
+    # has claimed them. Emptied when a new scene starts. See rp.cast.decide.
+    reserved: list = field(default_factory=list)
 
 
 class DocsStore:
