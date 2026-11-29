@@ -8,6 +8,7 @@ Layout under the docs folder (none of it is ever committed):
     state/channels.json   per-channel reply mode, length and optional pinned character
     state/voices.json     which character each recent bot message was spoken as
     state/species.json    sheets that are a kind of creature or people, not one character
+    state/words.json      names that are a word of the setting, not a character or a species
     output/rp_output.md   every reply the bot has written, for review
 """
 from __future__ import annotations
@@ -36,6 +37,20 @@ def read_aliases(root: Path) -> dict[str, str]:
     """Names the owner merged into another sheet: {old name: the sheet it now means}."""
     path = root / "state" / "aliases.json"
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def add_alias(root: Path, old: str, kept: str) -> None:
+    """Record that one name now means another's sheet. Names that meant the old one follow it."""
+    old, kept = " ".join(old.split()), " ".join(kept.split())
+    aliases = {
+        name: (kept if alias_key(sheet) == alias_key(old) else sheet)
+        for name, sheet in read_aliases(root).items()
+        if alias_key(name) not in (alias_key(old), alias_key(kept))
+    }
+    if alias_key(old) != alias_key(kept):
+        aliases[old] = kept
+    path = root / "state" / "aliases.json"
+    path.write_text(json.dumps(aliases, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 def other_names(root: Path, sheets: list[str]) -> dict[str, str]:
@@ -146,6 +161,27 @@ class DocsStore:
         """The sheets on file that are marked as a species."""
         marked = {alias_key(name) for name in self.species()}
         return [name for name in self.character_names() if alias_key(name) in marked] if marked else []
+
+    def kind_names(self) -> dict[str, str]:
+        """Every name that means a species: {name: the species}. Its own name, and any merged into it."""
+        by_key = {alias_key(kind): kind for kind in self.species()}
+        names = {kind: kind for kind in by_key.values()}
+        for old, target in read_aliases(self.root).items():
+            if alias_key(target) in by_key and alias_key(old) not in by_key:
+                names[old] = by_key[alias_key(target)]
+        return names
+
+    def words(self) -> list[str]:
+        """Names a moderator said are neither a character nor a species: a word of the setting."""
+        path = self.root / "state" / "words.json"
+        return list(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else []
+
+    def set_word(self, name: str, on: bool) -> None:
+        marked = [n for n in self.words() if alias_key(n) != alias_key(name)]
+        if on:
+            marked.append(" ".join(name.split()))
+        path = self.root / "state" / "words.json"
+        path.write_text(json.dumps(sorted(marked), indent=2, ensure_ascii=False), encoding="utf-8")
 
     def set_species(self, name: str, on: bool) -> None:
         marked = [n for n in self.species() if alias_key(n) != alias_key(name)]

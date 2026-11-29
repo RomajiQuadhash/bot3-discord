@@ -395,6 +395,22 @@ look, because a character who is simply called by their species' name
 would stop being played. You can add lines of your own. Anything after a
 `#` is ignored.
 
+Two more things can be said in the file:
+
+    Marsh Hound = Mire Dog
+    word: gullwise
+
+The first says the two names are one species, kept under the first name.
+The other name's sheet, if it has one, is folded in, and either name means
+that species from then on, in notes and in scenes. The second is for a name
+that is neither a species nor a character, such as a piece of slang that
+ended up with a character sheet: the sheet is set aside, its notes go to
+the notes of the world it names (or of the setting as a whole), and nothing
+is filed as a character under that name again. `/notes kind <name> word`
+does the same for one name.
+
+A name that turns out to be a character needs nothing: delete its line.
+
 Then run `/notes species apply`. It uses no model:
 
 - Every name left in the file is marked as a species.

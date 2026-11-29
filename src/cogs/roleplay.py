@@ -136,8 +136,12 @@ class Roleplay(commands.GroupCog, name="rp"):
         if not names or style == FREEFORM or most <= 0:
             return {}
         recent = " ".join(m.text for m in history[-6:])
-        found = [n for n in names if names_kind(n, recent)]
-        found += [n for n in names if any(names_kind(n, sheet) for sheet in cast.values())]
+        # A species may go by more than one name; any of them brings its notes.
+        called: dict[str, list[str]] = {}
+        for name, kind in self.docs.kind_names().items():
+            called.setdefault(kind, []).append(name)
+        found = [n for n in names if any(names_kind(c, recent) for c in called.get(n, [n]))]
+        found += [n for n in names if any(names_kind(c, sheet) for c in called.get(n, [n]) for sheet in cast.values())]
         chars = getattr(rp, "species_chars", 600)
         notes: dict[str, str] = {}
         for name in dict.fromkeys(found):
@@ -170,7 +174,7 @@ class Roleplay(commands.GroupCog, name="rp"):
         names = self._playable() + list(self.docs.other_names()) + ([pinned] if pinned else [])
         if any(mention_position(name, message.content) >= 0 for name in names):
             return True
-        if any(names_kind(kind, message.content) for kind in self.docs.species()):
+        if any(names_kind(kind, message.content) for kind in self.docs.kind_names()):
             return True
         since = self._since_bot.get(message.channel.id)
         # Unknown after a restart: let the scene itself decide.
@@ -683,7 +687,7 @@ class Roleplay(commands.GroupCog, name="rp"):
                 max_cast=rp.max_cast,
                 also=also,
                 reserved=settings.reserved,
-                kinds=self.docs.species(),
+                kinds=list(self.docs.kind_names()),
             )
             # Sync the cheap counter with what the scene actually shows.
             bot_turns = [n for n, m in enumerate(history) if m.is_bot]

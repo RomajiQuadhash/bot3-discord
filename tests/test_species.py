@@ -382,3 +382,91 @@ def test_the_command_starts_the_pass_or_applies_the_list(docs, sheet, collator_c
         await notes_cog.Notes.species.callback(cog, busy, action=SimpleNamespace(value="apply"))
         assert "another job" in busy.text and calls == ["find", "apply"]
     run(go())
+
+
+# --- what else a person can say in the list: two names for one species, and words ----------------
+from rp.collate import parse_review  # noqa: E402
+
+
+def test_the_list_can_join_two_names_and_set_a_word_apart():
+    review = parse_review(
+        "# heading\nMarsh Hound = Mire Dog = Fen Hound   # in 5 files\nSalt Wyrm\nmarsh hound = Bog Dog\n"
+        "word: gullwise, saltspeak\nnot a character: Tidefall\n")
+    assert review.species == [("Marsh Hound", ["Mire Dog", "Fen Hound", "Bog Dog"]), ("Salt Wyrm", [])]
+    assert review.words == ["gullwise", "saltspeak", "Tidefall"]
+
+
+def test_another_name_for_a_species_is_folded_into_it(docs, sheet, collator_cfg):
+    async def go():
+        bestiary(sheet, docs)
+        sheet("Mire Dog", **{CANON_NOTES: "- Mire Dogs are grey and long-legged."})
+        sheet("Northmere", folder="worlds", **{CANON_NOTES: "- Mire Dogs fear fire.\n- Brine Serpents sink boats."})
+        (docs.root / SPECIES_FILE).write_text("Marsh Hound = Mire Dog\nSalt Wyrm = Brine Serpent\n", encoding="utf-8")
+        collator = Collator(docs, None, collator_cfg)
+        summary = await job_cog(docs, collator).apply_species()
+        assert "2 newly marked" in summary and "2 other names were folded into their species" in summary
+        assert docs.species() == ["Marsh Hound", "Salt Wyrm"] and "Mire Dog" not in docs.character_names()
+        assert docs.kind_names() == {"Marsh Hound": "Marsh Hound", "Salt Wyrm": "Salt Wyrm",
+                                     "Mire Dog": "Marsh Hound", "Brine Serpent": "Salt Wyrm"}
+        hound = parse_sheet(docs.character_sheet("Marsh Hound"))[1][CANON_NOTES]
+        # The other name's own sheet, and notes that open with the other name, are all on the one sheet now.
+        assert "- Mire Dogs are grey and long-legged." in hound and "- Mire Dogs fear fire." in hound
+        assert "Brine Serpents sink boats." in docs.character_sheet("Salt Wyrm")
+        # From now on either name is filed, and recognised, as the one species.
+        assert collator._resolve_name("Mire Dog") == "Marsh Hound" and collator._resolve_name("brine serpent") == "Salt Wyrm"
+        rp, model = make_roleplay(docs)
+        await say(rp, DM(5), "A mire dog watches me from the reeds.")
+        assert "### Marsh Hound" in model.system and "### Mire Dog" not in model.system
+    run(go())
+
+
+def test_a_word_that_is_no_character_loses_its_sheet_and_keeps_its_meaning(docs, sheet, collator_cfg):
+    sheet("Saltmere", folder="worlds", **{CANON_NOTES: "- Saltmere has one ferry."})
+    sheet("Wren", **{CANON_NOTES: "- Wren keeps the lighthouse."})
+    path = sheet("Gullwise", **{WORLDS: "- Saltmere", CANON_NOTES: "- Gullwise is harbour slang for someone who cannot be fooled."})
+    collator = Collator(docs, None, collator_cfg)
+    assert collator.retire_word("gullwise") == 1
+    assert not path.exists() and list((docs.root / "_superseded").glob("*-not-a-character/gullwise.md"))
+    assert docs.words() == ["Gullwise"] and "Gullwise" not in docs.character_names()
+    world = parse_sheet((docs.root / "worlds" / "saltmere.md").read_text(encoding="utf-8"))[1][CANON_NOTES]
+    assert world.splitlines() == ["- Saltmere has one ferry.", "- Gullwise is harbour slang for someone who cannot be fooled."]
+
+    # Read again later, the model is told, and whatever it still reports under the word is a fact about the setting.
+    class Stubborn(Collator):
+        async def _ask(self, instructions, content, schema):
+            assert "not characters: Gullwise." in content
+            return {"characters": [{"name": "Gullwise", "facts": ["Gullwise is said with a wink."]},
+                                   {"name": "Wren", "facts": ["Wren is gullwise about ferrymen."]}], "world": []}, False
+
+    collator_cfg.chunk_chars = 4000
+    batch = [SourceMessage(1, "harbour", "Dana", "Wren is gullwise about ferrymen; gullwise is said with a wink.", False, "Saltmere")]
+    run(Stubborn(docs, None, collator_cfg).ingest(batch, "canon"))
+    assert "Gullwise" not in docs.character_names()
+    assert "Gullwise is said with a wink." in (docs.root / "worlds" / "saltmere.md").read_text(encoding="utf-8")
+    assert "Wren is gullwise about ferrymen." in docs.character_sheet("Wren")
+
+
+def test_the_list_and_the_command_can_both_mark_a_word(docs, sheet, collator_cfg):
+    async def go():
+        bestiary(sheet, docs)
+        sheet("Gullwise", **{CANON_NOTES: "- Gullwise is harbour slang for someone who cannot be fooled."})
+        sheet("Saltspeak", **{CANON_NOTES: "- Saltspeak is the harbour dialect."})
+        (docs.root / SPECIES_FILE).write_text("Marsh Hound\nword: gullwise\n", encoding="utf-8")
+        summary = await job_cog(docs, Collator(docs, None, collator_cfg)).apply_species()
+        assert "1 words were marked as neither species nor character" in summary
+        assert docs.words() == ["Gullwise"] and docs.species() == ["Marsh Hound"]
+        # No world named on the sheet: the note goes to the notes on the setting as a whole.
+        assert "harbour slang" in (docs.root / "world.md").read_text(encoding="utf-8")
+
+        cog = notes_cog_for(docs)
+        i = Interaction(Channel(1), moderator=True)
+        await notes_cog.Notes.kind.callback(cog, i, name="Saltspeak", kind=SimpleNamespace(value="word"))
+        assert "is now a word of the setting" in i.text and docs.words() == ["Gullwise", "Saltspeak"]
+        assert "Saltspeak" not in docs.character_names()
+        listing = Interaction(Channel(1), moderator=True)
+        await notes_cog.Notes.species.callback(cog, listing)
+        assert "Words of the setting, never filed as characters**: Gullwise, Saltspeak" in listing.text
+        back = Interaction(Channel(1), moderator=True)
+        await notes_cog.Notes.kind.callback(cog, back, name="Saltspeak", kind=SimpleNamespace(value="character"))
+        assert docs.words() == ["Gullwise"]
+    run(go())

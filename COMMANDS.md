@@ -281,6 +281,7 @@ outrank the description.
 | `/notes species find` | Has the model read every world and character sheet for names of species, including ones from published games, shows and books. It can take an hour and runs in the background. The result is `species-candidates.txt` in the docs folder, one presumed species per line. Nothing is marked. |
 | `/notes species apply` | Marks every name left in `species-candidates.txt` as a species, after you have deleted the lines that are not. Notes about a kind are then moved from the worlds' notes and the characters' sheets onto that species' own sheet, and notes about a named character are moved off a species' sheet onto theirs. |
 | `/notes kind <name> <species or character>` | Says whether a sheet is one character or a species: a kind of creature or people. A species is never played as one character. Its notes are given to the bot whenever one of that kind is in a scene. Marking a sheet also moves notes that open with a named character's name to that character's own sheet. A name with no sheet yet can be marked too, so that no character is ever made of it. `character` turns it back. |
+| `/notes kind <name> word` | For a name that is neither: a word of the setting, such as a piece of slang, that ended up with a character sheet. The sheet is set aside, its notes move to the world's notes, and nothing is filed as a character under that name again. |
 
 Things to know when using them:
 

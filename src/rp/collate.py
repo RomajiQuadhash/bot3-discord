@@ -26,7 +26,7 @@ from rp import content
 from rp.cast import find_characters, fold, mention_position, names_kind, same_character, same_name
 from rp.content import RESTRICTED_TEXT
 from rp.docs import is_person
-from rp.docs import DocsStore, alias_key, other_names, read_aliases, slugify
+from rp.docs import DocsStore, add_alias, alias_key, other_names, read_aliases, slugify
 from rp.rules import Rule, normalise
 from services.llm import ChatBackend, GenParams
 
@@ -279,6 +279,39 @@ def split_facts(parts: list[str], facts: list[str]) -> dict[str, list[str]]:
     return shared
 
 
+@dataclass
+class Review:
+    """What a person left in the list of presumed species.
+
+    `species` pairs each species with any other names for the same kind
+    ("Marsh Hound = Mire Dog"). `words` are names that are neither a species
+    nor a character ("word: gullwise").
+    """
+
+    species: list
+    words: list
+
+
+def parse_review(text: str) -> Review:
+    species: dict[str, tuple[str, list[str]]] = {}
+    words: dict[str, str] = {}
+    for line in text.splitlines():
+        line = " ".join(line.split("#")[0].split())
+        if not line:
+            continue
+        label, colon, rest = line.partition(":")
+        if colon and label.strip().lower() in ("word", "words", "term", "not a character"):
+            for name in rest.split(","):
+                if name.strip():
+                    words.setdefault(alias_key(name), " ".join(name.split()))
+            continue
+        names = [" ".join(n.split()) for n in line.split("=") if n.strip()]
+        if names:
+            kept = species.setdefault(alias_key(names[0]), (names[0], []))
+            kept[1].extend(n for n in names[1:] if alias_key(n) != alias_key(names[0]) and n not in kept[1])
+    return Review(list(species.values()), list(words.values()))
+
+
 @dataclass(frozen=True)
 class SourceMessage:
     id: int
@@ -469,7 +502,8 @@ def chunk_messages(messages: list[SourceMessage], max_chars: int) -> list[list[S
 
 
 def transcript(
-    messages: list[SourceMessage], max_chars: int, rule: Rule = Rule(), kinds: list[str] | tuple[str, ...] = ()
+    messages: list[SourceMessage], max_chars: int, rule: Rule = Rule(), kinds: list[str] | tuple[str, ...] = (),
+    words: list[str] | tuple[str, ...] = (),
 ) -> str:
     first = messages[0]
     world = rule.world or first.world
@@ -479,6 +513,11 @@ def transcript(
             f"(These are kinds of creature or people in this setting, not characters: {', '.join(kinds)}. "
             "An individual of a kind is reported under their own name. Only what is true of the whole "
             "kind is reported under the kind's name.)"
+        )
+    if words:
+        lines.append(
+            f"(These are words used in this setting, not characters: {', '.join(words)}. "
+            "Never report one of them as a character.)"
         )
     if rule.character_prefix:
         lines.append(
@@ -541,9 +580,10 @@ class Collator:
         # Species the owner has marked, where this text names them: said outright,
         # so that one of a kind is not reported as though the kind were its name.
         text = " ".join([messages[0].source, *(m.text for m in messages)])
-        kinds = [k for k in self.docs.species() if names_kind(k, text)][:8]
+        kinds = [k for k in self.docs.kind_names() if names_kind(k, text)][:8]
+        words = [w for w in self.docs.words() if mention_position(w, text) >= 0][:8]
         data, cut_off = await self._ask(
-            INSTRUCTIONS[kind], transcript(messages, self.cfg.chunk_chars, rule, kinds), EXTRACT_SCHEMA
+            INSTRUCTIONS[kind], transcript(messages, self.cfg.chunk_chars, rule, kinds, words), EXTRACT_SCHEMA
         )
         characters = [
             c
@@ -892,6 +932,13 @@ class Collator:
         reported = len(data["characters"])
         data["characters"] = self._separate(data["characters"])
         described_together = reported == 1 and len(data["characters"]) > 1
+        # A word of the setting is not a character, whatever the model made of
+        # it: what was said under it is a fact about the setting.
+        words = {alias_key(word) for word in self.docs.words()}
+        if words:
+            for character in [c for c in data["characters"] if alias_key(c["name"]) in words]:
+                data["world"] += [f for f in character["facts"] if f not in data["world"]]
+            data["characters"] = [c for c in data["characters"] if alias_key(c["name"]) not in words]
         if rule.restricted:
             # Everything learned from a restricted source carries the mark, so
             # it is only used where the server allows restricted notes.
@@ -1332,6 +1379,8 @@ class Collator:
             f"# Presumed species, found in the bot's notes on {time.strftime('%Y-%m-%d %H:%M')}.",
             "# One per line. Delete the lines that are not a species: a kind of creature or people,",
             "# as opposed to one individual. You can add lines of your own.",
+            "# Two names for one species go on one line, the name to keep first:   Marsh Hound = Mire Dog",
+            "# A name that is neither a species nor a character, but has a sheet:   word: gullwise",
             "# Then run /notes species apply. Anything after a # is ignored.",
             "",
         ]
@@ -1339,31 +1388,92 @@ class Collator:
         path.write_text("\n".join(header + [row for _, _, row in sorted(rows)]) + "\n", encoding="utf-8")
         return path, len(rows)
 
-    def read_species_candidates(self) -> list[str] | None:
+    def read_review(self) -> Review | None:
         """The reviewed list, or None when there is no file."""
         path = self.docs.root / SPECIES_FILE
-        if not path.exists():
-            return None
-        names = [" ".join(line.split("#")[0].split()) for line in path.read_text(encoding="utf-8-sig").splitlines()]
-        return list(dict.fromkeys(name for name in names if name))
+        return parse_review(path.read_text(encoding="utf-8-sig")) if path.exists() else None
+
+    def read_species_candidates(self) -> list[str] | None:
+        """The species left in the reviewed list, or None when there is no file."""
+        review = self.read_review()
+        return None if review is None else [name for name, _ in review.species]
 
     def apply_species(self, names: list[str]) -> dict[str, int]:
-        """Mark each of these names as a species, and sort the notes accordingly. Uses no model.
+        return self.apply_review(Review([(name, []) for name in names], []))
 
-        Notes on a species' own sheet that are about a named character go to
-        that character. Notes elsewhere that are about the kind go to the
-        species' sheet. Every move is listed in the tidy report.
+    def apply_review(self, review: Review) -> dict[str, int]:
+        """Carry out the reviewed list, and sort the notes accordingly. Uses no model.
+
+        Each species is marked. Another name given for the same kind is
+        folded into it: its sheet, if it has one, and the name itself, so
+        that either name means the one species from now on. A word that is
+        neither species nor character loses its sheet (see retire_word).
+        Then notes on a species' own sheet that are about a named character
+        go to that character, and notes elsewhere that are about the kind go
+        to the species' sheet. Every move is listed in the tidy report.
         """
-        sheets = {alias_key(sheet): sheet for sheet in self.docs.character_names()}
+        from rp.notes import merge_sheets  # here, because that module is built on this one
+
+        counts = {"marked": 0, "merged": 0, "words": 0, "to_characters": 0, "gathered": 0}
+        for word in review.words:
+            self.retire_word(word)
+            counts["words"] += 1
         before = {alias_key(k) for k in self.docs.species()}
-        for name in names:
-            self.docs.set_species(sheets.get(alias_key(name), " ".join(name.split())), True)
+        for name, others in review.species:
+            sheets = {alias_key(sheet): sheet for sheet in self.docs.character_names()}
+            title = sheets.get(alias_key(name), " ".join(name.split()))
+            self.docs.set_word(title, False)
+            self.docs.set_species(title, True)
+            for other in others:
+                if alias_key(other) in sheets:
+                    merge_sheets(self.docs, sheets[alias_key(other)], title)
+                else:
+                    add_alias(self.docs.root, other, title)
+                self.docs.set_species(other, False)
+                self._report(f"- **{other}** is another name for the species **{title}**")
+                counts["merged"] += 1
         kinds = self.docs.species()
-        counts = {"marked": sum(1 for k in kinds if alias_key(k) not in before), "to_characters": 0, "gathered": 0}
+        counts["marked"] = sum(1 for k in kinds if alias_key(k) not in before)
         for kind in kinds:
             counts["to_characters"] += self.move_individuals_off(kind)
         counts["gathered"] = self.gather_species_notes()
         return counts
+
+    def retire_word(self, name: str) -> int:
+        """A name that is neither a character nor a species: take its sheet away. Returns the notes moved.
+
+        The notes on the sheet say what the word means, which is a fact
+        about the setting: they go to the notes of the one world the sheet
+        names, or to the notes on the setting as a whole. The sheet is set
+        aside, not deleted. The name is remembered, so that nothing is filed
+        as a character under it again.
+        """
+        root = self.docs.root
+        sheets = {alias_key(sheet): sheet for sheet in self.docs.character_names()}
+        title = sheets.get(alias_key(name), " ".join(name.split()))
+        self.docs.set_species(title, False)
+        self.docs.set_word(title, True)
+        path = root / "characters" / f"{slugify(title)}.md"
+        if alias_key(name) not in sheets or not path.exists():
+            return 0
+        _, sections = parse_sheet(path.read_text(encoding="utf-8"))
+        worlds = _bullets(sections.get(WORLDS, ""))
+        if len(worlds) == 1:
+            target, heading = root / "worlds" / f"{slugify(worlds[0])}.md", worlds[0]
+        else:
+            target, heading = root / "world.md", "World"
+        self._report(f"\n## Not a character {time.strftime('%Y-%m-%d %H:%M')}: {title}\n")
+        moved: list[str] = []
+        for section in (OWNER_NOTES, CANON_NOTES, OBSERVED):
+            for note in _bullets(sections.get(section, "")):
+                self._move_note(note, section, title, target, heading, "it is a word of the setting, not a character")
+                moved.append(note)
+        self._follow_origin(path.relative_to(root).as_posix(), {target.relative_to(root).as_posix(): moved})
+        aside = root / "_superseded" / f"{time.strftime('%Y-%m-%d-%H%M')}-not-a-character"
+        aside.mkdir(parents=True, exist_ok=True)
+        path.rename(aside / path.name)
+        self._report(f"- Set aside the sheet **{title}**")
+        return len(moved)
 
     def gather_species_notes(self) -> int:
         """Move what the notes say of a species as a kind onto the species' own sheet. Uses no model.
@@ -1380,13 +1490,14 @@ class Collator:
         species = {alias_key(kind) for kind in kinds}
         characters = [n for n in self.docs.character_names() if alias_key(n) not in species]
         also = self.other_names()
-        # Longest name first, so "Marsh Hound" is tried before "Hound".
+        # Any name the species goes by. Longest first, so "Marsh Hound" is tried before "Hound".
+        called = self.docs.kind_names()
         openers = [
-            (kind, re.compile(
-                "^" + _KIND_OPENER + r"\s+".join(re.escape(w) for w in kind.split()) + r"(?:e?s)?(?:['\u2019]s?)?(?![\w-])",
+            (called[name], re.compile(
+                "^" + _KIND_OPENER + r"\s+".join(re.escape(w) for w in name.split()) + r"(?:e?s)?(?:['\u2019]s?)?(?![\w-])",
                 re.IGNORECASE,
             ))
-            for kind in sorted(kinds, key=len, reverse=True)
+            for name in sorted(called, key=len, reverse=True)
         ]
         gathered = 0
         reported = False

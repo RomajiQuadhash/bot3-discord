@@ -730,13 +730,16 @@ class Collation(commands.Cog):
         """Mark the species a person approved in the list, and sort the notes accordingly. Uses no model."""
         async with self._running:
             self._begin("Sorting its notes by the approved species")
-            names = self.collator.read_species_candidates()
-            if names is None:
+            review = self.collator.read_review()
+            if review is None:
                 return "There is no list of species to apply yet. Run `/notes species find` first."
             self._backup_sheets()
-            counts = self.collator.apply_species(names)
+            self.collator._report(f"\n## Species list applied {time.strftime('%Y-%m-%d %H:%M')}\n")
+            counts = self.collator.apply_review(review)
+            extra = (f" {counts['merged']} other names were folded into their species." if counts["merged"] else "") + (
+                f" {counts['words']} words were marked as neither species nor character." if counts["words"] else "")
             summary = (
-                f"Applied the list of {len(names)} species: {counts['marked']} newly marked. Moved "
+                f"Applied the list of {len(review.species)} species: {counts['marked']} newly marked.{extra} Moved "
                 f"{counts['gathered']} notes about a kind onto that species' sheet, and {counts['to_characters']} "
                 "notes about a named character off a species' sheet onto their own. Every move is listed in "
                 "tidy-report.md, and the sheets were backed up first."

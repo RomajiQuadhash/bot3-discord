@@ -211,7 +211,8 @@ class Notes(commands.GroupCog, name="notes"):
     @app_commands.command(description="Say whether a sheet is one character, or a species: a kind of creature or people.")
     @app_commands.describe(name="The sheet", kind="A species is never played as one character. Its notes describe all of its kind.")
     @app_commands.choices(kind=[app_commands.Choice(name="species", value="species"),
-                                app_commands.Choice(name="character", value="character")])
+                                app_commands.Choice(name="character", value="character"),
+                                app_commands.Choice(name="word: neither, just a word of the setting", value="word")])
     @app_commands.autocomplete(name=_names)
     async def kind(self, i: Interaction, name: str, kind: app_commands.Choice[str]) -> None:
         if await self._denied(i):
@@ -223,7 +224,16 @@ class Notes(commands.GroupCog, name="notes"):
         if not name or name.lower().startswith(notes.WORLD_PREFIX):
             await i.response.send_message("-# Give the name of a character sheet, or of a species.", ephemeral=True)
             return
-        if kind.value == "species" and sheet:
+        if kind.value == "word":
+            moved = Collator(self.docs, self.bot.llm, self.bot.settings.collate).retire_word(title)
+            reply = (
+                f"**{title}** is now a word of the setting: not a character, and not a species. I will not file "
+                "anything under it as a character again."
+                + (f" Its sheet was set aside, not deleted, and its {moved} notes moved to the world's notes; "
+                   "they are listed in tidy-report.md." if sheet else "")
+            )
+        elif kind.value == "species" and sheet:
+            self.docs.set_word(title, False)
             self.docs.set_species(title, True)
             moved = Collator(self.docs, self.bot.llm, self.bot.settings.collate).move_individuals_off(title)
             reply = (
@@ -235,14 +245,16 @@ class Notes(commands.GroupCog, name="notes"):
             )
         elif kind.value == "species":
             # No sheet yet: the name is marked all the same, so that none is made for a character of it.
+            self.docs.set_word(title, False)
             self.docs.set_species(title, True)
             reply = (
                 f"**{title}** is now a species. I have no sheet under that name, and I will not make a character "
                 "of it. What I learn about the whole kind will be filed under it; one of that kind who has a name "
                 "is filed under their own."
             )
-        elif sheet or marked:
+        elif sheet or marked or alias_key(name) in {alias_key(w) for w in self.docs.words()}:
             self.docs.set_species(title, False)
+            self.docs.set_word(title, False)
             reply = f"**{title}** is a character again, and I may play them." if sheet else f"**{title}** is no longer marked as a species."
         else:
             await i.response.send_message("-# There is no sheet or species under that name.", ephemeral=True)
@@ -278,6 +290,8 @@ class Notes(commands.GroupCog, name="notes"):
             return
         marked, likely = self.docs.species(), notes.likely_species(self.docs)
         lines = [f"**Species ({len(marked)})**: " + (", ".join(marked) or "none marked yet")]
+        if self.docs.words():
+            lines.append("**Words of the setting, never filed as characters**: " + ", ".join(self.docs.words()))
         if likely:
             lines += ["", f"{len(likely)} sheets look like a species, from how the notes use the name (\"a Name\", "
                       "\"Names\"). Nothing has been changed. To mark one, run `/notes kind` with its name and `species`.", ""]

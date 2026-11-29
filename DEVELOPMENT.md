@@ -151,6 +151,7 @@ of it is ever committed.
 | `state/note-views.json` | The numbering each person last saw for each sheet | `rp/notes.py` |
 | `state/aliases.json` | Names merged away, and the sheet each now means | `merge_sheets` |
 | `state/species.json` | Sheets that are a kind of creature or people, not one character | `DocsStore.set_species` |
+| `state/words.json` | Names that are a word of the setting, neither character nor species | `DocsStore.set_word` |
 | `state/corrections.jsonl` | A dated log of every correction made by command | `rp/notes.py` |
 | `state/versions.json` | Each version's number and release notes, oldest first | `rp/versions.py` |
 
