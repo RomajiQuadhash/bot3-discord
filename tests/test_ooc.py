@@ -95,3 +95,52 @@ def test_a_read_that_does_not_follow_on_assumes_roleplay(cog):
 def test_the_chat_guess_can_be_turned_off(cog, settings):
     cog.cfg = SimpleNamespace(**{**vars(settings.collate), "ooc_run": 0})
     assert len(kept(cog, 6, messages(1, "lol", "brb", "haha"))) == 3
+
+
+# --- instructions to the bot -------------------------------------------------------------
+NAMES_ON_FILE = ["Wren", "Rook", "Old Tom Barley"]
+
+
+def told(text, **kw):
+    return ooc.directives(ooc.unwrap(text), NAMES_ON_FILE, **kw).changes
+
+
+@pytest.mark.parametrize("text", [
+    "((the bot should not play Wren))", "(bot, don't play Wren)", "// Bot: hands off Wren please", "ooc: the AI shouldn't control Wren",
+    "(I'm playing Wren)", "((I'll take Wren this scene))", "(Wren is mine)", "(let me handle Wren)", "(bot can you not voice Wren)",
+])
+def test_ways_of_keeping_a_character_for_the_players(text):
+    assert told(text) == [("reserve", "Wren")]
+
+
+@pytest.mark.parametrize("text", ["(the bot can play Wren)", "((bot, you take Wren))", "(bot, Wren is all yours)"])
+def test_ways_of_giving_one_back(text):
+    assert told(text) == [("release", "Wren")]
+
+
+@pytest.mark.parametrize("text", [
+    "(I'm playing a game tonight)", "(brb, taking the dog out)", "(Wren is my favourite)", "(you can play Wren if you like)",
+    "(that was fun)", "(I'm not playing Wren today)",
+])
+def test_talk_that_is_not_an_instruction_does_nothing(text):
+    assert told(text) == []
+
+
+def test_several_at_once_and_names_not_on_file():
+    assert told("(I'm playing Wren, the bot can have Rook)") == [("reserve", "Wren"), ("release", "Rook")]
+    assert told("(bot should not play Wren or Rook)") == [("reserve", "Wren"), ("reserve", "Rook")]
+    assert told("(the bot must not play Captain Zed)") == [("reserve", "Captain Zed")]
+    assert told("(bot, you can play anyone)") == [("release", "")]
+    assert ooc.directives("the bot should not play her", NAMES_ON_FILE).unclear
+
+
+def test_you_means_the_bot_only_when_it_was_spoken_to():
+    assert told("(you shouldn't play Wren)") == []
+    assert told("(you shouldn't play Wren)", addressed=True) == [("reserve", "Wren")]
+    assert told("(don't play Wren)", addressed=True) == [("reserve", "Wren")]
+    assert told("(Simulator, stop playing Wren)", bot_names=["Simulator"]) == [("reserve", "Wren")]
+
+
+def test_unwrapping_an_out_of_character_line():
+    assert ooc.unwrap("((slow down))") == "slow down" and ooc.unwrap("// slow down") == "slow down"
+    assert ooc.unwrap("[[slow down]]") == "slow down" and ooc.unwrap("OOC: slow down") == "slow down"

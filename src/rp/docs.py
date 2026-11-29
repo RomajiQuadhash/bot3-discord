@@ -80,6 +80,17 @@ class ChannelSettings:
     # Characters the bot must not play in the current scene, because a person
     # has claimed them. Emptied when a new scene starts. See rp.cast.decide.
     reserved: list = field(default_factory=list)
+    # How closely the bot keeps to its notes here: "" follows rp.style,
+    # otherwise "strict", "loose" or "freeform". See rp.prompt.
+    style: str = ""
+
+
+def is_person(name: str, people, shared=()) -> bool:
+    """Whether a name is exactly that of a person on the server, and not listed as also a character."""
+    key = " ".join(name.lower().split())
+    if any(key == " ".join(s.lower().split()) for s in shared):
+        return False
+    return any(key == " ".join(p.lower().split()) for p in people)
 
 
 class DocsStore:
@@ -115,6 +126,11 @@ class DocsStore:
 
     def world_names(self) -> list[str]:
         return self._titles("worlds")
+
+    def people(self) -> set[str]:
+        """Names of the people who post on the server, as collected while reading it."""
+        path = self.root / "state" / "players.json"
+        return set(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else set()
 
     def other_names(self) -> dict[str, str]:
         """Merged-away names that still mean one of the characters: {old name: sheet}."""

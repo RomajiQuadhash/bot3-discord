@@ -258,7 +258,12 @@ per-channel settings the slash commands use. To add one, add its name to the
 tuple and a branch to `_run_dm_command`. Nothing reads direct messages into the notes, because
 note-taking only ever lists the server's channels.
 
-To change **how it writes**, edit `RULES` in `rp/prompt.py`. To change
+To change **how it writes**, edit `RULES` in `rp/prompt.py` (the rule that
+differs by play style is in `_NOTES_RULE` beside it, and `brief_sheet` is what
+the `loose` style keeps of a sheet). To change what an out-of-character line
+can tell the bot, edit `directives` in `rp/ooc.py`; `Roleplay._heed` acts on
+it, and `Roleplay._scene_history` collects the lines passed to the model as
+directions. To change
 **when it speaks or as whom**, edit `decide` in `rp/cast.py`. To change
 **what the model is told about a scene**, edit `build_system_prompt`.
 

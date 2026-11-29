@@ -48,6 +48,7 @@ class Collation(commands.Cog):
         self.cfg = bot.settings.collate
         self.docs = DocsStore(resolve_path(bot.settings.paths.docs_dir))
         self.collator = Collator(self.docs, bot.llm, self.cfg)
+        self.collator.shared_names = list(getattr(bot.settings.rp, "shared_names", []))
         self.rules = ChannelRules(self.docs.root)
         self.rules.ensure_file()
         self.logger = logging.getLogger(__name__)

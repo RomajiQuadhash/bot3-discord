@@ -24,6 +24,7 @@ from pathlib import Path
 from rp import content
 from rp.cast import find_characters, fold, mention_position, same_character, same_name
 from rp.content import RESTRICTED_TEXT
+from rp.docs import is_person
 from rp.docs import DocsStore, alias_key, other_names, read_aliases, slugify
 from rp.rules import Rule, normalise
 from services.llm import ChatBackend, GenParams
@@ -743,7 +744,12 @@ class Collator:
         names = [self._resolve_name(c["name"]) for c in data["characters"]]
         if kind == "canon" and len(names) == 1:
             self._add_canon_text(names[0], messages, RESTRICTED_TEXT if rule.restricted else CANON_TEXT)
+        people, shared = self.players(), getattr(self, "shared_names", ())
         for name, character in zip(names, data["characters"]):
+            if kind != "canon" and is_person(name, people, shared):
+                # Roleplay names its writers as well as its characters. A
+                # person on the server is not a character to keep notes on.
+                continue
             path = self.docs.root / "characters" / f"{slugify(name)}.md"
             added["characters"] += await self._add_facts(path, name, section, character["facts"], origin)
             self._note_world(path, world)

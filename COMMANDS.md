@@ -52,6 +52,30 @@ tells it which one: it reads the recent messages and works it out.
   bot still knows who they are, so its own characters can react to them.
   `/rp release <character>` gives one back, `/rp release` alone gives all of
   them back, and so does a new scene, however it is started.
+- **Or just say so, out of character.** The bot reads out-of-character
+  lines for plain instructions about who plays whom. `((the bot should not
+  play Wren))`, `(bot, hands off Wren)` and `(I'm playing Wren)` keep her
+  for the players; `(the bot can play Wren)` gives her back. It answers in
+  small print with what it understood, so a wrong guess is easy to spot and
+  undo. Said while the roleplay is paused with `---`, it holds for the scene
+  that follows. Claiming a character for yourself only works for one the
+  bot has notes on; for anyone else, tell the bot not to play them.
+- **Direct it, out of character.** Any other out-of-character line that
+  mentions the bot (or, in a direct message, any out-of-character line) is
+  handed to it as a direction for the scene: `((bot, slow the pace down))`,
+  `(bot: she is a robot, not a person)`. The last few are kept, from the
+  scene so far and from the pause before it. It does not answer them.
+- **It never plays the people here.** A name that belongs to someone on the
+  server is not a character to the bot, even if it has notes filed under
+  that name, and it is told not to speak to the account names in front of
+  your messages. `/rp characters` lists any names it has set aside for this
+  reason.
+- **How closely it keeps to its notes is a setting.** `/rp status` shows the
+  play style of a channel. **strict** treats the notes as true. **loose**
+  uses only the short notes and lets the scene and your lead win where they
+  disagree. **freeform** gives it names and the setting and has it improvise
+  the rest. Whatever the style, a character who shares a name with someone
+  from a published work is not that character, and the bot is told so.
 - **Start a new scene with `-|-`.** A message that begins with `-|-` tells
   the bot to disregard everything said before it. Whatever follows on the
   same message opens the new scene. Use it when a scene ends, so the old one
@@ -89,6 +113,7 @@ privately by sending it a direct message.
   | `!reserve <character>` | Keeps that character for you: the bot does not play them in this scene. |
   | `!release [character]` | Gives one back, or all of them with no name. |
   | `!length <auto, brief, short, medium, long>` | How long its replies are. |
+  | `!style <strict, loose, freeform, default>` | How closely it keeps to its notes in this private scene. |
   | `!status` | Shows the setup of this private scene. |
 
   They are answered in small print and are not part of the scene. Anything
@@ -195,6 +220,7 @@ Each of these applies to the channel it is run in.
 | Command | What it does |
 |---|---|
 | `/rp respond <mode>` | When it replies. `conversational` (the usual setting): when mentioned, replied to or one of its characters is named, and to keep an exchange going. `addressed`: only when mentioned, replied to or named, every time. `always`: to every message. `off`: never. |
+| `/rp style <style>` | How closely it keeps to its notes in this channel: `strict`, `loose` or `freeform` (see "Roleplaying with it" above), or `default` to follow the server's setting. |
 | `/rp length <length>` | How long its replies are. `auto` matches the scene; `brief`, `short`, `medium` and `long` fix it. |
 | `/rp pin <character>` | Makes it speak as that one character here, whatever the scene suggests. |
 | `/rp unpin` | Goes back to choosing the speaker from the scene. |

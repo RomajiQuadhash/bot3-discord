@@ -90,6 +90,28 @@ min_reply_tokens = 90
 sheet_chars = 6000
 world_chars = 4000
 other_sheet_chars = 1200
+# How closely the bot keeps to its notes, where a channel has not chosen for
+# itself with /rp style:
+#   "strict"    the notes are treated as true, and the speaker gets a full sheet;
+#   "loose"     the notes are background: the short notes only, and the scene
+#               and the players' lead come first where they disagree;
+#   "freeform"  names and the setting only. The bot improvises the rest.
+# The looser styles also make for a smaller prompt and so a quicker reply.
+style = "loose"
+# Character limits in the "loose" style.
+loose_sheet_chars = 1800
+loose_other_chars = 600
+loose_world_chars = 1500
+# Read out-of-character lines for instructions to the bot. "The bot should
+# not play Wren" or "I'm playing Wren" keeps that character for the players,
+# as /rp reserve does, and "the bot can play Wren" gives them back. Other
+# out-of-character lines that mention the bot are passed to the model as
+# directions for the scene.
+read_ooc = true
+# A name that belongs to a person on the server is never played, and roleplay
+# adds no notes under it, even if a sheet exists. List here any name that is
+# both a person's and a character the bot may play.
+shared_names = []
 
 [collate]
 # Minutes between checks for new messages after the catch-up on wake. 0 = only on wake.

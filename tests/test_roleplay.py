@@ -307,10 +307,10 @@ def test_every_way_of_starting_a_scene_releases_them(docs, notes_on_file):
         assert docs.channel(1).reserved == []
         await reserve()
         await say(cog, channel, "---")
-        assert docs.channel(1).reserved == ["Wren"], "a pause is not a new scene"
-        await say(cog, channel, "---")
-        assert docs.channel(1).reserved == []
+        assert docs.channel(1).reserved == [], "pausing ends the scene"
         await reserve()
+        await say(cog, channel, "---")
+        assert docs.channel(1).reserved == ["Wren"], "a claim made during the pause is for the scene that follows"
         await rpc.Roleplay.start.callback(cog, Interaction(channel), opening="")
         assert docs.channel(1).reserved == []
     run(go())
@@ -328,4 +328,112 @@ def test_reserving_in_a_direct_message(docs, notes_on_file):
         assert "never played by me in this scene: Somebody New" in channel.sent[-1]
         await say(cog, channel, "!release")
         assert docs.channel(5).reserved == [] and model.prompts == []
+    run(go())
+
+
+# --- instructions given out of character ---------------------------------------------
+def test_an_out_of_character_line_can_keep_a_character_for_the_players(docs, notes_on_file):
+    async def go():
+        cog, model = make_roleplay(docs)
+        channel = Channel(1)
+        await say(cog, channel, "((the bot should not play Wren))")
+        assert docs.channel(1).reserved == ["Wren"] and channel.sent[-1].startswith("-# I will not play **Wren**")
+        assert model.prompts == []
+        await say(cog, channel, "(bot, you can play Wren again)")
+        assert docs.channel(1).reserved == [] and channel.sent[-1] == "-# I may play **Wren** again."
+        await say(cog, channel, "// I'm playing Rook tonight")
+        assert docs.channel(1).reserved == ["Rook"]
+        quiet = len(channel.sent)
+        await say(cog, channel, "(I'm playing a board game later, brb)")
+        await say(cog, channel, "((that was a great scene))")
+        assert len(channel.sent) == quiet and docs.channel(1).reserved == ["Rook"]
+    run(go())
+
+
+def test_what_is_said_to_the_bot_during_a_pause_reaches_the_next_scene(docs, notes_on_file):
+    async def go():
+        cog, model = make_roleplay(docs)
+        channel = Channel(1)
+        await say(cog, channel, "Wren, is the lamp lit?")
+        await say(cog, channel, "---")
+        await say(cog, channel, "bot, keep Rook quiet and wary this time")
+        await say(cog, channel, "anyone want pizza")
+        await say(cog, channel, "the bot shouldn't play Wren")
+        model.text = 'Rook: "Morning."'
+        await say(cog, channel, "--- Rook, are you open this morning?")
+        assert docs.channel(1).reserved == ["Wren"]
+        assert "## Directions from the players" in model.system
+        assert "- Dana: bot, keep Rook quiet and wary this time" in model.system and "pizza" not in model.system
+        assert model.scene == ["Dana: Rook, are you open this morning?"], "directions are not part of the scene"
+    run(go())
+
+
+def test_a_line_about_the_bot_within_a_scene_is_passed_on(docs, notes_on_file):
+    async def go():
+        cog, model = make_roleplay(docs)
+        channel = Channel(1)
+        await say(cog, channel, "((bot: slow the pace down please))")
+        await say(cog, channel, "((my cat is on the keyboard))")
+        await say(cog, channel, "Wren, is the lamp lit?")
+        assert "- Dana: bot: slow the pace down please" in model.system and "cat" not in model.system
+    run(go())
+
+
+# --- people are not characters ---------------------------------------------------------
+def test_a_sheet_named_after_a_person_is_not_played(docs, notes_on_file, sheet):
+    async def go():
+        sheet("Dana", **{CANON_NOTES: "- Dana likes tea."})
+        (docs.root / "state" / "players.json").write_text('["Dana", "dana_k"]', encoding="utf-8")
+        cog, model = make_roleplay(docs)
+        channel = Channel(1)
+        await say(cog, channel, "Dana, what do you think?", name="Sam")
+        assert model.prompts == [], "a person's name is not a character being called"
+        model.text = 'Dana: "I think so."'
+        await say(cog, channel, "Wren, ask Dana what she thinks.", name="Sam")
+        assert len(model.prompts) == 1 and not any(text.startswith("**Dana**") for text in channel.sent)
+        assert "### Dana" not in model.system and "account it was posted from" in model.system
+        i = Interaction(channel)
+        await rpc.Roleplay.characters.callback(cog, i)
+        assert "(2)" in i.text and "belongs to a person here: Dana" in i.text
+        cog.cfg.rp.shared_names = ["Dana"]
+        await say(cog, channel, "Dana, what do you think?", name="Sam")
+        assert channel.sent[-1].startswith("**Dana**")
+    run(go())
+
+
+# --- play styles -------------------------------------------------------------------------
+def test_the_play_style_decides_how_much_of_a_sheet_is_used(docs, sheet):
+    async def go():
+        from rp.collate import CANON_TEXT, OBSERVED
+        sheet("Wren", **{CANON_TEXT: "A long description of Wren the lighthouse keeper.",
+                         CANON_NOTES: "- Wren keeps the Gull Rock lighthouse.", OBSERVED: "- Wren was seen buying rope."})
+        (docs.root / "worlds" / "saltmere.md").write_text("# Saltmere\n\n## Canon notes\n\n- Storms close the channels.\n", encoding="utf-8")
+        cog, model = make_roleplay(docs)
+        channel = DM(5)
+        await say(cog, channel, "!world saltmere")
+        seen = {}
+        for style in ("strict", "loose", "freeform"):
+            await say(cog, channel, f"!style {style}")
+            assert channel.sent[-1] == f"-# Play style set to **{style}**."
+            await say(cog, channel, "Wren, is the lamp lit?")
+            seen[style] = model.system
+        assert "A long description" in seen["strict"] and "buying rope" in seen["strict"] and "Treat the notes above as true" in seen["strict"]
+        assert "keeps the Gull Rock" in seen["loose"] and "A long description" not in seen["loose"] and "buying rope" not in seen["loose"]
+        assert "background, not a script" in seen["loose"] and "Storms close" in seen["loose"]
+        assert "keeps the Gull Rock" not in seen["freeform"] and "Storms close" not in seen["freeform"]
+        assert "Little is recorded about Wren" in seen["freeform"] and "### Wren" in seen["freeform"]
+        assert all("not that character" in text for text in seen.values())
+        await say(cog, channel, "!style default")
+        await say(cog, channel, "!status")
+        assert docs.channel(5).style == "" and "style: loose" in channel.sent[-1]
+    run(go())
+
+
+def test_a_second_speakers_turn_is_cut_off(docs, notes_on_file):
+    async def go():
+        cog, model = make_roleplay(docs)
+        channel = Channel(1)
+        model.text = 'Wren: The lamp hums.\n\nPip: "Greetings.'
+        await say(cog, channel, "Wren, is the lamp lit?")
+        assert channel.sent == ["**Wren**\nThe lamp hums."]
     run(go())

@@ -298,6 +298,33 @@ guess off. Description channels are read in full, whatever they contain.
 
 Notes taken before this was added are not revisited.
 
+## How freely it plays
+
+`rp.style` in `settings.toml` sets how closely the bot keeps to its notes
+wherever a channel has not chosen for itself with `/rp style`:
+
+| Style | What the model is given | What it is told |
+|---|---|---|
+| `strict` | The speaker's full sheet, short sheets for the rest, the world's notes | The notes are true |
+| `loose` (the default) | The owner's notes and the notes drawn from descriptions, cut short; less of the world's notes | The notes are background; the scene comes first |
+| `freeform` | Names and the premise only | Improvise, and stay consistent within the scene |
+
+The looser styles send a smaller prompt, which on slow hardware is the
+larger part of the wait for a reply. `rp.loose_sheet_chars`,
+`rp.loose_other_chars` and `rp.loose_world_chars` set the sizes for `loose`.
+
+`rp.read_ooc` (on by default) has the bot read out-of-character lines for
+instructions: who may play whom, and directions for the scene. It is pattern
+matching, with no model call, and it answers in small print whenever it
+acts. Turn it off if it misreads your server's chatter.
+
+The bot never plays a name that belongs to a person on the server. It knows
+those names from reading the server (`state/players.json` in the docs
+folder), and roleplay adds no notes under them. A sheet that already exists
+under such a name is left on disk and set aside; `/rp characters` lists
+them. If a name is both a person's and a character the bot should play, add
+it to `rp.shared_names`.
+
 ## Watching a long read
 
 - **`/status`** in Discord (owner only) says what the bot is doing right

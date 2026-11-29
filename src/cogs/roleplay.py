@@ -20,12 +20,17 @@ from discord.ext import commands
 import sharing
 from rp import content, ooc
 from rp.cast import NARRATOR, decide, mention_position, same_character, same_name
-from rp.docs import ChannelSettings, DocsStore
+from rp.docs import ChannelSettings, DocsStore, is_person
 from rp.length import ORDER, plan_length, trim_to_sentence
 from rp.prompt import (
+    FREEFORM,
+    LOOSE,
+    STYLES,
     SceneMessage,
+    brief_sheet,
     build_messages,
     build_system_prompt,
+    one_turn,
     split_speaker,
     stop_sequences,
 )
@@ -51,7 +56,15 @@ DM_INTRO = (
     "starts with (( or // is out of character, and I leave it alone."
 )
 # The typed commands a direct message understands, in place of slash commands.
-DM_COMMANDS = ("help", "start", "world", "pin", "unpin", "reserve", "release", "length", "status")
+DM_COMMANDS = ("help", "start", "world", "pin", "unpin", "reserve", "release", "length", "style", "status")
+STYLE_CHOICES = [
+    app_commands.Choice(name="strict: keep to the notes", value="strict"),
+    app_commands.Choice(name="loose: notes are background, the scene comes first", value="loose"),
+    app_commands.Choice(name="freeform: names and setting only, improvise the rest", value="freeform"),
+    app_commands.Choice(name="default: follow the server's setting", value=""),
+]
+# Out-of-character directions handed to the model: how many, and how long each.
+MAX_DIRECTIONS, DIRECTION_CHARS = 4, 300
 # How many characters can be kept for the players in one scene.
 MAX_RESERVED = 12
 MAX_OPENING = 1500
@@ -99,6 +112,25 @@ class Roleplay(commands.GroupCog, name="rp"):
             return self._voice_and_text(ref)[0]
         return ""
 
+    def _playable(self) -> list[str]:
+        """The characters on file, without sheets that carry a person's name.
+
+        Notes taken from roleplay can end up filed under the name of someone
+        who writes there. A person on the server is not a character for the
+        bot to play, unless the owner lists the name as both.
+        """
+        people = self.docs.people()
+        shared = getattr(self.cfg.rp, "shared_names", [])
+        return [name for name in self.docs.character_names() if not is_person(name, people, shared)]
+
+    def _style(self, settings: ChannelSettings) -> str:
+        chosen = settings.style or getattr(self.cfg.rp, "style", "strict")
+        return chosen if chosen in STYLES else "strict"
+
+    def _bot_names(self) -> list[str]:
+        user = self.bot.user
+        return [n for n in (getattr(user, "display_name", ""), getattr(user, "name", "")) if n]
+
     def _worth_a_look(self, message: discord.Message, respond: str, pinned: str) -> bool:
         """A cheap first filter; rp.cast.decide makes the real call on the full scene."""
         if respond == "off":
@@ -107,7 +139,7 @@ class Roleplay(commands.GroupCog, name="rp"):
             return True
         if self._replied_character(message):
             return True
-        names = self.docs.character_names() + list(self.docs.other_names()) + ([pinned] if pinned else [])
+        names = self._playable() + list(self.docs.other_names()) + ([pinned] if pinned else [])
         if any(mention_position(name, message.content) >= 0 for name in names):
             return True
         since = self._since_bot.get(message.channel.id)
@@ -176,7 +208,8 @@ class Roleplay(commands.GroupCog, name="rp"):
                 f"character and `{prefix}unpin` lets me choose again; `{prefix}reserve <character>` keeps a "
                 f"character for you, so I never play them in this scene, and `{prefix}release` gives them back; "
                 f"`{prefix}length auto, brief, short, medium "
-                f"or long`; `{prefix}status` shows the current setup."
+                f"or long`; `{prefix}style strict, loose or freeform` sets how closely I keep to my notes; "
+                f"`{prefix}status` shows the current setup."
                 + (f" A message that starts with `{marker}` begins a new scene." if marker else "")
                 + (
                     f" One that starts with `{self.cfg.rp.rp_toggle}` pauses the roleplay for out-of-character talk, "
@@ -218,6 +251,12 @@ class Roleplay(commands.GroupCog, name="rp"):
             return self._reserve(channel.id, arg, f"`{prefix}release`") if arg else f"Say who: `{prefix}reserve <character>`."
         if name == "release":
             return self._release(channel.id, arg)
+        if name == "style":
+            if arg.lower() not in (*STYLES, "default"):
+                return f"Choose one of: {', '.join(STYLES)}, default. Now: {self._style(settings)}."
+            settings.style = "" if arg.lower() == "default" else arg.lower()
+            self.docs.save_channel(channel.id, settings)
+            return f"Play style set to **{self._style(settings)}**."
         if name == "length":
             if arg.lower() not in ("auto", *ORDER):
                 return f"Choose one of: auto, {', '.join(ORDER)}."
@@ -229,12 +268,15 @@ class Roleplay(commands.GroupCog, name="rp"):
         where = f"set in **{settings.world}**" if settings.world else "no world set"
         level = content.explain(self.bot.place_kinds(channel), list(self.cfg.content.allow_restricted_in), settings.content)
         mode = "out of character (paused)" if settings.mode == "ooc" else "in character"
-        return f"Length: {settings.length} | {who} | {where} | {mode} | {level}" + self._reserved_line(settings)
+        return (
+            f"Length: {settings.length} | style: {self._style(settings)} | {who} | {where} | {mode} | {level}"
+            + self._reserved_line(settings)
+        )
 
     # --- characters kept for the players ---------------------------------------------
     def _known_character(self, text: str) -> str:
         """The sheet a typed name means, or '' when no one sheet fits."""
-        names = self.docs.character_names()
+        names = self._playable()
         exact = next((n for n in names if same_name(n, text)), "")
         other = next((sheet for old, sheet in self.docs.other_names().items() if same_name(old, text) and sheet in names), "")
         loose = [n for n in names if same_character(n, text)]
@@ -276,6 +318,36 @@ class Roleplay(commands.GroupCog, name="rp"):
     @staticmethod
     def _reserved_line(settings: ChannelSettings) -> str:
         return f" | never played by me in this scene: {', '.join(settings.reserved)}" if settings.reserved else ""
+
+    async def _heed(self, message: discord.Message) -> None:
+        """Act on an out-of-character line that says who may play whom.
+
+        Answered in small print, so the people in the scene can see what was
+        understood and put it right if it was wrong.
+        """
+        text = message.content or ""
+        if not getattr(self.cfg.rp, "read_ooc", True) or ooc.after(text, self.cfg.rp.rp_toggle) is not None:
+            return
+        line = ooc.unwrap(text)
+        # A cheap look first: most out-of-character talk is not about this.
+        if not re.search(r"play|control|voic|puppet|mine|dibs|hands off|yours|\bban|\bbot\b|\bto me\b|\bby me\b|\btak|\bhandl", line, re.I):
+            return
+        channel = message.channel
+        private = isinstance(channel, discord.DMChannel)
+        settings = self.docs.channel(channel.id)
+        found = ooc.directives(
+            line, [*self._playable(), *settings.reserved], self.docs.other_names(),
+            addressed=private or self.bot.user in getattr(message, "mentions", []), bot_names=self._bot_names(),
+        )
+        release = f"`{self.cfg.dm.command_prefix}release`" if private else "`/rp release`"
+        said = [
+            self._reserve(channel.id, name, release) if kind == ooc.RESERVE else self._release(channel.id, name)
+            for kind, name in found.changes[:4]
+        ]
+        if found.unclear:
+            said = [f"I could not tell which character you mean. {release.replace('release', 'reserve')} with their name does it."]
+        if said:
+            await channel.send(f"-# {' '.join(said)}"[:1900], allowed_mentions=discord.AllowedMentions.none())
 
     def _scene_break_releases(self, message: discord.Message) -> None:
         """A scene break ends the scene, and with it the claims made for that scene."""
@@ -327,8 +399,10 @@ class Roleplay(commands.GroupCog, name="rp"):
         if rest is None:
             return settings.mode != "ooc", settings.mode != "ooc"
         settings.mode = "rp" if settings.mode == "ooc" else "ooc"
-        if settings.mode == "rp":
-            settings.reserved = []  # coming back is a new scene
+        if settings.mode == "ooc":
+            # The scene ends here. Claims made during the pause are for the
+            # scene that follows it, so the list is emptied now, not on return.
+            settings.reserved = []
         self.docs.save_channel(channel.id, settings)
         if isinstance(channel, discord.DMChannel):
             line = MODE_LINES[settings.mode].format(marker=self.cfg.rp.rp_toggle)
@@ -363,6 +437,7 @@ class Roleplay(commands.GroupCog, name="rp"):
         carry_on, _ = await self._switch_mode(message)
         # Out-of-character asides get no reply, as in a channel.
         if not carry_on or ooc.explicit(message.content):
+            await self._heed(message)
             return
         self._scene_break_releases(message)
         if channel.id not in self._dm_greeted:
@@ -402,6 +477,7 @@ class Roleplay(commands.GroupCog, name="rp"):
             return
         carry_on, _ = await self._switch_mode(message)
         if not carry_on or ooc.explicit(message.content or ""):
+            await self._heed(message)
             return
         self._scene_break_releases(message)
         channel_id = message.channel.id
@@ -450,8 +526,13 @@ class Roleplay(commands.GroupCog, name="rp"):
         voice = self.docs.voice_of(msg.id) or (header.group(1) if header else "") or NARRATOR
         return voice, text
 
-    async def _scene_history(self, channel: discord.abc.Messageable) -> tuple[list[SceneMessage], bool]:
-        """The scene as the model should see it, and whether the latest message is out of character.
+    async def _scene_history(self, channel: discord.abc.Messageable) -> tuple[list[SceneMessage], bool, list[str]]:
+        """The scene as the model should see it, whether the latest message is out of character, and directions.
+
+        Directions are out-of-character lines about the bot, from this scene
+        or from the pause just before it: "bot, keep her quiet and wary".
+        They are not part of the scene, and are given to the model apart
+        from it.
 
         Read newest first, so reading can stop at the message that began the
         scene: a scene break, or the marker that brought the channel back
@@ -467,12 +548,30 @@ class Roleplay(commands.GroupCog, name="rp"):
         latest_ooc: bool | None = None  # set by the newest message from a person
         history: list[SceneMessage] = []
         from_the_start = False  # read back as far as a scene begun with the start command
+        directions: list[str] = []
+        before_scene = False  # past the scene's first message, in the pause that came before it
+        bot_names = self._bot_names()
+
+        def direction(msg, text: str) -> None:
+            if not getattr(rp, "read_ooc", True) or len(directions) >= MAX_DIRECTIONS:
+                return
+            line = ooc.unwrap(text)
+            if line and (private or self.bot.user in getattr(msg, "mentions", []) or ooc.mentions_bot(line, bot_names)):
+                directions.append(f"{msg.author.display_name}: {line[:DIRECTION_CHARS]}")
 
         async for msg in channel.history(limit=rp.history_messages):
             if settings.scene_after and msg.id <= settings.scene_after:
-                from_the_start = True
+                from_the_start = not before_scene
                 break
             if not msg.content:
+                continue
+            if before_scene:
+                # Only what was said to the bot during the pause is of use now.
+                if msg.author.bot or (private and self._dm_command(msg.content)):
+                    continue
+                if ooc.after(msg.clean_content, rp.rp_toggle) is not None:
+                    break  # the marker that began the pause
+                direction(msg, msg.clean_content)
                 continue
             if msg.author.id == self.bot.user.id:
                 # The bot's own small-print notices are not part of the scene.
@@ -498,12 +597,14 @@ class Roleplay(commands.GroupCog, name="rp"):
                     # the break belongs to it.
                     if switched:
                         history.append(SceneMessage(msg.author.display_name, switched, False))
-                    break
+                    before_scene = True
+                    continue
                 mode = "rp"  # older than a pause: the roleplay that was paused
                 continue
             if mode == "ooc" or ooc.explicit(text):
                 if latest_ooc is None:
                     latest_ooc = True
+                direction(msg, text)
                 continue
             opening = ooc.after(text, rp.scene_break)
             if opening is not None:
@@ -523,7 +624,8 @@ class Roleplay(commands.GroupCog, name="rp"):
             if latest_ooc is None:
                 latest_ooc = False
         history.reverse()
-        return history, bool(latest_ooc)
+        directions.reverse()
+        return history, bool(latest_ooc), directions
 
     # --- generating ----------------------------------------------------------
     async def _reply(self, channel: discord.abc.Messageable) -> None:
@@ -531,7 +633,7 @@ class Roleplay(commands.GroupCog, name="rp"):
         private = isinstance(channel, discord.DMChannel)
         rp = self.cfg.rp
         async with contextlib.AsyncExitStack() as held:
-            history, out_of_character = await self._scene_history(channel)
+            history, out_of_character, directions = await self._scene_history(channel)
             mentioned, replied_to = self._trigger.pop(channel.id, (False, ""))
             if out_of_character:
                 # The latest message is not part of the roleplay, so there is
@@ -542,7 +644,7 @@ class Roleplay(commands.GroupCog, name="rp"):
             also = self.docs.other_names()
             casting = decide(
                 history,
-                self.docs.character_names(),
+                self._playable(),
                 respond=settings.respond,
                 pinned=settings.character,
                 mentioned=mentioned,
@@ -568,12 +670,19 @@ class Roleplay(commands.GroupCog, name="rp"):
             # Notes marked restricted are used only where the server allows
             # them; elsewhere they are left out before anything is cut to size.
             open_here = self.bot.restricted_allowed(channel, settings.content)
-            cast = {
-                name: content.visible(self.docs.character_sheet(name), open_here)[
-                    : rp.sheet_chars if i == 0 else rp.other_sheet_chars
-                ]
-                for i, name in enumerate(casting.cast)
-            }
+            style = self._style(settings)
+
+            def sheet(name: str, lead: bool) -> str:
+                """What the model is given about a character, by the channel's play style."""
+                if style == FREEFORM:
+                    return ""
+                full = content.visible(self.docs.character_sheet(name), open_here)
+                if style == LOOSE:
+                    return brief_sheet(full, rp.loose_sheet_chars if lead else rp.loose_other_chars)
+                return full[: rp.sheet_chars if lead else rp.other_sheet_chars]
+
+            world_chars = {FREEFORM: 0, LOOSE: rp.loose_world_chars}.get(style, rp.world_chars)
+            cast = {name: sheet(name, i == 0) for i, name in enumerate(casting.cast)}
             # A channel's world is its channel group. A direct message has
             # none, unless the person set one for the scene.
             scene_world = self.bot.world_of(channel) or (
@@ -583,16 +692,19 @@ class Roleplay(commands.GroupCog, name="rp"):
                 cast,
                 casting.players,
                 self.docs.premise(),
-                content.visible(self.docs.world(), open_here)[: rp.world_chars],
+                content.visible(self.docs.world(), open_here)[:world_chars],
                 scene_world,
-                content.visible(self.docs.world_notes(scene_world), open_here)[: rp.world_chars],
+                content.visible(self.docs.world_notes(scene_world), open_here)[:world_chars],
                 self.docs.world_names(),
                 {name: [old for old, sheet in also.items() if sheet == name] for name in cast},
                 general_audience=not open_here and self.cfg.content.general_audience_elsewhere,
                 # Characters a person is writing: their notes, briefly, so the
                 # scene's other characters can react to who they are.
+                style=style,
+                directions=directions,
+                writers=casting.written,
                 played={
-                    name: content.visible(self.docs.character_sheet(name), open_here)[: rp.other_sheet_chars]
+                    name: sheet(name, False)
                     for name in [
                         n for n in dict.fromkeys([*settings.reserved, *(casting.written or {})])
                         if self.docs.character_sheet(n)
@@ -638,10 +750,13 @@ class Roleplay(commands.GroupCog, name="rp"):
         if not text:
             self.logger.warning("Model returned an empty reply")
             return
-        if any(same_name(speaker, kept) for kept in settings.reserved):
+        text = one_turn(text)
+        if any(same_name(speaker, name) for name in casting.players) or is_person(
+            speaker, self.docs.people(), getattr(rp, "shared_names", [])
+        ):
             # Told not to, and it did anyway. Saying nothing is better than
-            # speaking for a character a player has claimed.
-            self.logger.warning("Dropped a reply written as a character kept for the players")
+            # speaking for a person, or for a character a player has claimed.
+            self.logger.warning("Dropped a reply written as a player or a player's character")
             return
 
         header = f"**{speaker}**\n" if rp.name_tag else ""
@@ -725,6 +840,16 @@ class Roleplay(commands.GroupCog, name="rp"):
             f"-# {self._release(i.channel_id, character)}"[:2000], allowed_mentions=discord.AllowedMentions.none()
         )
 
+    @app_commands.command(description="Set how closely I keep to my notes in this channel.")
+    @app_commands.choices(mode=STYLE_CHOICES)
+    async def style(self, i: Interaction, mode: app_commands.Choice[str]) -> None:
+        if await self._denied(i):
+            return
+        settings = self.docs.channel(i.channel_id)
+        settings.style = mode.value
+        self.docs.save_channel(i.channel_id, settings)
+        await i.response.send_message(f"-# Play style set to **{self._style(settings)}**.")
+
     @app_commands.command(description="Set how long replies are in this channel.")
     @app_commands.choices(mode=LENGTH_CHOICES)
     async def length(self, i: Interaction, mode: app_commands.Choice[str]) -> None:
@@ -797,18 +922,25 @@ class Roleplay(commands.GroupCog, name="rp"):
         else:
             who = f"pinned to **{settings.character}**" if settings.character else "speaker chosen from the scene"
             mode = "out of character (paused)" if settings.mode == "ooc" else "in character"
-            text = f"Replies: {settings.respond} | length: {settings.length} | {who} | {mode} | {level}"
+            text = (
+                f"Replies: {settings.respond} | length: {settings.length} | style: {self._style(settings)} | "
+                f"{who} | {mode} | {level}"
+            )
             text += self._reserved_line(settings)
         await i.response.send_message(f"-# {text}", ephemeral=True)
 
     @app_commands.command(description="List the characters the bot has notes on.")
     async def characters(self, i: Interaction) -> None:
-        names = self.docs.character_names()
+        names = self._playable()
         if not names:
             await i.response.send_message("-# No character sheets yet.", ephemeral=True)
             return
+        aside = [n for n in self.docs.character_names() if n not in names]
+        note = (
+            f"\n-# Not played, because the name belongs to a person here: {', '.join(aside)}." if aside else ""
+        )
         await sharing.send_private(
-            self.bot, i, f"**Characters the bot has notes on ({len(names)})**\n" + ", ".join(names), "/rp characters"
+            self.bot, i, f"**Characters the bot has notes on ({len(names)})**\n" + ", ".join(names) + note, "/rp characters"
         )
 
 
