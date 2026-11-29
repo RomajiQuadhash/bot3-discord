@@ -102,6 +102,11 @@ Only the combination above has been tested. On different hardware, run
 [Measuring speed and comparing models](#measuring-speed-and-comparing-models))
 to find a `gpu_layers` value that is fast and leaves the PC usable.
 
+**A second model for the notes.** Note-taking can be given to a
+`llama-server` of its own, with a larger model or on another machine such as
+a rented GPU, while replies stay on the local model. It is off by default.
+See [A model of its own for the notes](OPERATIONS.md#a-model-of-its-own-for-the-notes).
+
 ## What it is not
 
 - One server per running copy, and one reply at a time. See

@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 from typing import Protocol
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -92,6 +93,14 @@ class Pace:
             )
 
 
+def in_the_clear(url: str) -> bool:
+    """Whether what is sent to this address crosses a network unencrypted."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    here = host in ("localhost", "::1") or host.startswith("127.")
+    return parts.scheme != "https" and not here
+
+
 class ChatBackend(Protocol):
     name: str
     pace: "Pace"
@@ -110,16 +119,18 @@ class LlamaCppBackend:
 
     name = "local"
 
-    def __init__(self, base_url: str, model: str = "local", timeout: float = 600.0) -> None:
+    def __init__(self, base_url: str, model: str = "local", timeout: float = 600.0, api_key: str = "") -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
+        # Only a server started with --api-key asks for one.
+        self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._timeout = aiohttp.ClientTimeout(total=timeout)
         self._session: aiohttp.ClientSession | None = None
         self.pace = Pace()
 
     async def chat(self, messages: list[Message], params: GenParams) -> GenResult:
         if self._session is None:
-            self._session = aiohttp.ClientSession(timeout=self._timeout)
+            self._session = aiohttp.ClientSession(timeout=self._timeout, headers=self._headers)
         body = {
             "messages": messages,
             "max_tokens": params.max_tokens,

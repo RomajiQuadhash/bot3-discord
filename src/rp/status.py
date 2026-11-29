@@ -104,7 +104,8 @@ def log_problems(root: Path, since: float) -> tuple[int, int, str]:
 def render(facts: dict) -> str:
     """The status report as a Discord message.
 
-    `facts` holds: now, started, model, write_tps, keep_awake, replying,
+    `facts` holds: now, started, model, write_tps, notes_model (only when
+    another model takes the notes), keep_awake, replying,
     activity (job, detail, since) or None, queued, last_run_at, last_summary,
     next_check (seconds from now, or None), characters, species (how many,
     how many with notes), worlds, replies
@@ -116,7 +117,8 @@ def render(facts: dict) -> str:
     lines = [
         f"**Bot status** at {clock}",
         f"Running for {duration(now - facts['started'])}. Model: {facts['model']}, {speed}. "
-        f"Keeping the PC awake: {'yes' if facts['keep_awake'] else 'no'}.",
+        + (f"Notes are taken by {facts['notes_model']}, on a server of its own. " if facts.get("notes_model") else "")
+        + f"Keeping the PC awake: {'yes' if facts['keep_awake'] else 'no'}.",
     ]
 
     activity = facts.get("activity")

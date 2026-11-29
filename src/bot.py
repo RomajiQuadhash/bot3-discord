@@ -18,7 +18,7 @@ import access
 from services import host_events, keep_awake
 from services.folding import Folding, ModelLock
 from services.llama_server import LlamaServer, LlamaServerConfig
-from services.llm import ChatBackend, DeepSeekBackend, GenParams, LlamaCppBackend
+from services.llm import ChatBackend, DeepSeekBackend, GenParams, LlamaCppBackend, in_the_clear
 from settings import load_settings, resolve_path
 
 SRC_DIR = Path(__file__).resolve().parent
@@ -52,6 +52,8 @@ class Bot(commands.Bot):
         # any member of the server, when direct messages are turned on at all.
         self.dm_allowed_ids = self._id_set("DM_ALLOWED_IDS")
         self.llm: ChatBackend | None = None
+        # The model that takes the notes: the same one, unless settings name a server for it.
+        self.notes_llm: ChatBackend | None = None
         # The model serves one request at a time; replies and collation share it.
         # Taking it also pauses Folding@home, where that is turned on.
         fold = getattr(self.settings, "folding", None)
@@ -217,6 +219,7 @@ class Bot(commands.Bot):
         host_events.watch(asyncio.get_running_loop(), self.close, self._show_offline, self._show_online)
         self._stop_watch = asyncio.create_task(self._watch_for_stop_request())
         await self._start_llm()
+        self._start_notes_llm()
         await self._load_extensions()
 
     async def _start_llm(self) -> None:
@@ -262,6 +265,24 @@ class Bot(commands.Bot):
         await self._warm_up()
         if self.folding:
             self.folding.idle()  # nothing may ask for the model for hours
+
+    def _start_notes_llm(self) -> None:
+        """Note-taking uses the reply model unless a llama-server of its own is named for it."""
+        notes = getattr(self.settings, "notes_llm", None)
+        url = (notes.url or "").strip() if notes is not None else ""
+        if not url:
+            self.notes_llm = self.llm
+            return
+        name = notes.model or "its own model"
+        self.notes_llm = LlamaCppBackend(
+            url, model=name, timeout=notes.timeout_seconds, api_key=config("NOTES_LLM_API_KEY", default="")
+        )
+        self.logger.info(f"Notes are taken by {name}, on the llama-server at {url}")
+        if in_the_clear(url):
+            self.logger.warning(
+                "That address is on another machine and is not https: everything the bot reads would "
+                "cross the network unencrypted. Reach the server through an SSH tunnel or a private network."
+            )
 
     async def _warm_up(self) -> None:
         """Generate a few tokens so the first real reply is budgeted from a measured speed.
@@ -495,6 +516,8 @@ class Bot(commands.Bot):
         await self._show_offline()
         if self.llm:
             await self.llm.aclose()
+        if self.notes_llm and self.notes_llm is not self.llm:
+            await self.notes_llm.aclose()
         if self._llama_server:
             await self._llama_server.stop()
         # Closing the connection comes last: the library lets the program

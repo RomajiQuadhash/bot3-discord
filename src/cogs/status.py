@@ -35,6 +35,7 @@ class Status(commands.Cog):
             "started": self.started,
             "model": Path(bot.settings.llama.model).name if local else f"{bot.settings.llm.backend} (hosted)",
             "write_tps": getattr(getattr(bot.llm, "pace", None), "write_tps", None),
+            "notes_model": bot.notes_llm.model if bot.notes_llm is not None and bot.notes_llm is not bot.llm else None,
             "keep_awake": keep_awake.held(),
             "replying": bot.reply_wanted.is_set(),
             "activity": activity,

@@ -64,6 +64,27 @@ min_write_tps = 0
 external_url = ""
 extra_args = []
 
+[notes_llm]
+# Note-taking (reading the channels, rebuilds, tidying, the species pass) uses
+# the same model as replies unless a llama-server of its own is named here.
+# That lets a larger, more careful model take the notes while replies stay
+# on the model above, and lets the slow reading run on another machine, such
+# as a rented GPU, running llama-server with weights you put there yourself.
+# Everything the bot reads is sent to that server, so it should be one you
+# run. Reach it through an SSH tunnel or a private network: llama-server
+# speaks plain http, and the bot warns at start-up if the address is not on
+# this machine and not https. If the server was started with --api-key, put
+# the key in .env as NOTES_LLM_API_KEY.
+url = ""
+# What to call that model in /status and the log.
+model = ""
+# Set to true if that server runs on this PC and shares its GPU or processor.
+# Note-taking then still gives way to replies and pauses Folding@home, as it
+# does when one model does both jobs.
+same_machine = false
+# The longest one batch of notes may take, in seconds.
+timeout_seconds = 600
+
 [deepseek]
 # Only used when llm.backend = "deepseek".
 model = "deepseek-chat"

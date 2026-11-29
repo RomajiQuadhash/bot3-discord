@@ -365,6 +365,47 @@ guess off. Description channels are read in full, whatever they contain.
 
 Notes taken before this was added are not revisited.
 
+## A model of its own for the notes
+
+Writing replies and taking notes are different jobs. A model tuned for
+roleplay writes good replies and takes untidy notes, and reading a whole
+server is slow on a small card. The notes can be given to a second
+`llama-server`, with a larger or more careful model, while replies stay on
+the first:
+
+```toml
+# settings.local.toml
+[notes_llm]
+url = "http://127.0.0.1:8178"
+model = "the name to show in /status"
+```
+
+With `url` empty, which is the default, one model does both jobs.
+
+Everything the bot reads from the server is sent to that address, so it
+should be a `llama-server` you started yourself, with weights you put there.
+A rented GPU machine is fine on those terms: nothing is trained, because the
+only program that sees the messages is the server you ran. A hosted model
+service is a different thing, and this setting is not meant for one.
+
+- **Reaching another machine.** `llama-server` speaks plain http. Forward a
+  port over SSH (`ssh -N -L 8178:127.0.0.1:8080 user@machine`) and give the
+  bot the local end, as above. The bot warns at start-up if the address is
+  on another machine and is not https.
+- **A key.** Start the server with `--api-key` and put the same key in
+  `.env` as `NOTES_LLM_API_KEY`. It is never written to the log.
+- **Nothing left behind.** Start the server without prompt logging, and
+  delete the machine when you are done with it.
+- **Taking turns.** Notes taken on another machine do not wait for replies,
+  and Folding@home keeps running. If the second server is on this PC, set
+  `same_machine = true`: note-taking then gives way to replies as it does
+  with one model.
+- **If the server is unreachable**, the read fails with an error in the log
+  and is tried again at the next check. Replies are not affected.
+
+`/status` names the note-taking model when there is one. After changing the
+model, `/notes rebuild everything: True` takes all the notes again with it.
+
 ## Folding@home in the idle time
 
 With `folding.enabled = true` in `settings.local.toml`, the bot lets a

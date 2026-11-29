@@ -358,6 +358,7 @@ too. Comparisons between notes ignore the mark (`_content_words` in
 | Where the bot's own status lines go | `Bot.notice_channel`, `Collation._notice` |
 | The start-up checks and their messages | `Bot._check_access`, `Bot._warm_up` |
 | The model backend, or adding one | `ChatBackend` and its two implementations in `services/llm.py`; chosen in `Bot._start_llm` |
+| Which model takes the notes | `Bot._start_notes_llm` (the `notes_llm` settings, `NOTES_LLM_API_KEY` in `.env`); `Collation._notes_llm` and `_notes_elsewhere` |
 | Stopping, and showing as offline | `Bot.close` and `Bot._shut_down` (the order matters: look offline, stop the model, close the connection last); `Bot._show_online` and `_show_offline`; `watch` in `services/host_events.py` calls them when the window closes or the PC sleeps and wakes |
 | Keeping the PC awake | `hold` and `release` in `services/keep_awake.py`; called from `Bot.setup_hook` and `Bot.close` |
 | How llama-server is launched | `LlamaServerConfig.command` in `services/llama_server.py` |

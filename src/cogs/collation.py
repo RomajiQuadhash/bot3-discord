@@ -49,7 +49,7 @@ class Collation(commands.Cog):
         self.bot = bot
         self.cfg = bot.settings.collate
         self.docs = DocsStore(resolve_path(bot.settings.paths.docs_dir))
-        self.collator = Collator(self.docs, bot.llm, self.cfg)
+        self.collator = Collator(self.docs, self._notes_llm(), self.cfg)
         self.collator.shared_names = list(getattr(bot.settings.rp, "shared_names", []))
         self.rules = ChannelRules(self.docs.root)
         self.rules.ensure_file()
@@ -294,6 +294,15 @@ class Collation(commands.Cog):
         if not self._players <= known:
             path.write_text(json.dumps(sorted(known | self._players), ensure_ascii=False), encoding="utf-8")
 
+    def _notes_llm(self):
+        """The model that takes the notes: a server of its own where one is named, else the reply model."""
+        return getattr(self.bot, "notes_llm", None) or self.bot.llm
+
+    def _notes_elsewhere(self) -> bool:
+        """Whether notes are taken on another machine, so that replies here have nothing to wait for."""
+        named = getattr(self.bot.settings, "notes_llm", None)
+        return self._notes_llm() is not self.bot.llm and not getattr(named, "same_machine", False)
+
     async def _politely(self, make_work):
         """Run one piece of model work, giving way whenever a roleplay reply wants the model.
 
@@ -301,6 +310,10 @@ class Collation(commands.Cog):
         take minutes on slow hardware. If a reply comes due meanwhile, the work
         is abandoned (nothing has been saved for it yet) and started again after.
         """
+        if self._notes_elsewhere():
+            # Another machine does this work. The model here stays free for
+            # replies throughout, and Folding@home is left running.
+            return await make_work()
         while True:
             await self.bot.replies_idle.wait()
             async with self.bot.llm_lock:
@@ -587,7 +600,7 @@ class Collation(commands.Cog):
                     path.write_text(render_sheet(title, sections), encoding="utf-8")
                 record = {"sources": [], "partial": {}, "read": 0, "notes": 0, "everything": everything}
                 self._save_record(record_path, record)
-            staged = Collator(DocsStore(staging), self.bot.llm, self.cfg)
+            staged = Collator(DocsStore(staging), self._notes_llm(), self.cfg)
             staged.log_root = root  # the report and the source log stay in the real folder
 
             rules = self.rules.load()
