@@ -106,7 +106,8 @@ def render(facts: dict) -> str:
 
     `facts` holds: now, started, model, write_tps, keep_awake, replying,
     activity (job, detail, since) or None, queued, last_run_at, last_summary,
-    next_check (seconds from now, or None), characters, worlds, replies
+    next_check (seconds from now, or None), characters, species (how many,
+    how many with notes), worlds, replies
     (count, last time), problems (warnings, errors, latest).
     """
     now = facts["now"]
@@ -142,7 +143,8 @@ def render(facts: dict) -> str:
         last += f" Next in about {duration(facts['next_check'])}."
     lines.append(last)
 
-    lines.append(f"**On file:** {_count(facts['characters'], 'character')}, {_count(facts['worlds'], 'world')}.")
+    species = f"{facts['species'][0]} species ({facts['species'][1]} with notes), " if "species" in facts else ""
+    lines.append(f"**On file:** {_count(facts['characters'], 'character')}, {species}{_count(facts['worlds'], 'world')}.")
     if "restricted" in facts:
         marked, total, here = facts["restricted"]
         lines.append(f"**Restricted notes:** {marked} of {total} notes are marked. {here[:1].upper()}{here[1:]}.")

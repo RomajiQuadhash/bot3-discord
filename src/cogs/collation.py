@@ -34,6 +34,7 @@ from rp.collate import (
 )
 import access
 from rp import notes as notes_tools
+from rp import status
 from rp import ooc
 from rp.content import RESTRICTED_TEXT
 from rp.docs import DocsStore
@@ -599,6 +600,44 @@ class Collation(commands.Cog):
                 (kind, channel_id) for kind in (("canon", "lore") if everything else ("canon",))
                 for channel_id in self._sources()[kind]
             ]
+            # Count first, so that progress can be given as a share of the whole
+            # and a time left worked out. This only fetches; no model is used.
+            if "total" not in record:
+                self._job_detail = "Counting the messages there are to read."
+                total = 0
+                for kind, channel_id in wanted:
+                    for source in await self._expand(channel_id):
+                        if self._rule_for(rules, source).skip:
+                            continue
+                        try:
+                            messages, _ = await self._new_messages(
+                                source, kind, from_start=True, since=first_read.get(source.name) if kind == "lore" else None
+                            )
+                        except discord.HTTPException:
+                            continue
+                        total += len(messages)
+                record["total"] = total
+                self._save_record(record_path, record)
+                self.logger.info(f"Rebuild: {total} messages to read in all")
+            began, read_at_start = time.time(), read
+
+            async def progressed() -> None:
+                """Say how far along this is, and tell the owner each time another tenth is done."""
+                total = max(record["total"], read)
+                share = int(100 * read / total) if total else 100
+                done_now = read - read_at_start
+                left = (total - read) * (time.time() - began) / done_now if done_now else None
+                about = f" About {status.duration(left)} left." if left is not None and read < total else ""
+                self._job_detail = f"{read} of {total} messages re-read ({share}%), {notes} notes so far.{about}"
+                tenth = share // 10
+                if 0 < tenth < 10 and tenth > record.get("told", 0):
+                    record["told"] = tenth
+                    self._save_record(record_path, record)
+                    what = "full rebuild of my notes" if everything else "rebuild of my notes from the descriptions"
+                    await self._tell_owner(
+                        f"The {what} is {tenth * 10}% done: {read} of {total} messages re-read, {notes} notes so far.{about}"
+                    )
+
             for kind, channel_id in wanted:
                 for source in await self._expand(channel_id):
                     rule = self._rule_for(rules, source)
@@ -625,8 +664,8 @@ class Collation(commands.Cog):
                         partial[str(source.id)] = chunk[-1].id
                         record["read"], record["notes"] = read, notes
                         self._save_record(record_path, record)
-                        self.logger.info(f"Rebuild: {read} messages re-read, {notes} notes so far")
-                        self._job_detail = f"{read} messages re-read, {notes} notes so far."
+                        self.logger.info(f"Rebuild: {read} of {record['total']} messages re-read, {notes} notes so far")
+                        await progressed()
                     # Everything up to here has now been read, so a later routine
                     # read must not take the same messages again.
                     self._advance_checkpoint(source.id, newest)
@@ -929,6 +968,14 @@ class Collation(commands.Cog):
         done = self.collator.split_joint_sheets()
         self.logger.info(f"Split {len(done)} sheets that were filed under several characters' names")
         return len(done)
+
+    async def _tell_owner(self, text: str) -> None:
+        """A line to the bot's owner in a direct message. In small print, so it is no part of any scene there."""
+        try:
+            owner = self.bot.get_user(self.bot.dev_id) or await self.bot.fetch_user(self.bot.dev_id)
+            await owner.send(f"-# {text}"[:1900], allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException as error:
+            self.logger.warning(f"Could not send the owner a direct message: {error}")
 
     def _backup_sheets(self) -> None:
         """Copy the sheets aside before a correction pass changes them."""

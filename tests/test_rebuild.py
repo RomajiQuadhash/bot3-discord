@@ -88,7 +88,12 @@ def rebuild_cog(docs, cfg, canon, lore, since_seen):
     cog = collation_cog.Collation.__new__(collation_cog.Collation)
     cog.docs, cog.cfg, cog.logger = docs, cfg, logging.getLogger("test")
     cog.collator = Reading(docs, None, cfg)
-    cog.bot = SimpleNamespace(llm=None)
+    cog.told = []
+
+    async def send(text, **options):
+        cog.told.append(text)
+
+    cog.bot = SimpleNamespace(llm=None, dev_id=1, get_user=lambda user_id: SimpleNamespace(send=send))
     cog._running = asyncio.Lock()
     cog._job, cog._job_detail, cog._job_since = "", "", 0.0
     cog.said = []
@@ -145,6 +150,33 @@ def test_a_full_rebuild_reads_the_roleplay_again_and_says_so(docs, sheet, collat
         assert list((docs.root / "_superseded").glob("*-before-rules/characters/wren.md"))
         assert not (docs.root / "state" / "rebuild").exists()
         assert cog.collator.checkpoint() == {"1": 199, "2": 199}
+    run(go())
+
+
+def test_a_rebuild_counts_first_and_tells_the_owner_at_each_tenth(docs, sheet, collator_cfg, monkeypatch):
+    async def go():
+        monkeypatch.setattr(collation_cog, "Collator", Reading)
+        collator_cfg.chunk_chars = 30  # one message to a batch
+        sheet("Wren", **{CANON_NOTES: "- Wren kept bees once."})
+        canon = [f"Wren keeps lighthouse number {n} on the rock." for n in range(4)]
+        lore = [f"Wren sold brass key number {n} at the fair." for n in range(6)]
+        details = []
+        cog = rebuild_cog(docs, collator_cfg, canon=canon, lore=lore, since_seen={})
+        real = cog._politely
+
+        async def politely(make_work):
+            result = await real(make_work)
+            details.append(cog._job_detail)
+            return result
+
+        cog._politely = politely
+        await cog.rebuild_everything()
+        # The count is known before the first batch, so the very first report is a share of the whole.
+        assert details[1].startswith("1 of 10 messages re-read (10%)")
+        assert "left." in details[5] and details[5].startswith("5 of 10 messages re-read (50%)")
+        tenths = [text.split(" is ")[1].split(" done")[0] for text in cog.told]
+        assert tenths == ["10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%"]
+        assert all(text.startswith("-# The full rebuild of my notes is ") for text in cog.told), "small print: no part of a scene"
     run(go())
 
 

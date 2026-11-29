@@ -43,6 +43,7 @@ class Status(commands.Cog):
             "last_summary": getattr(collation, "last_summary", ""),
             "next_check": next_check,
             "characters": len(self.docs.character_names()),
+            "species": (len(self.docs.species()), len(self.docs.species_names())),
             "worlds": len(self.docs.world_names()),
             "replies": status.replies_today(root),
             "problems": status.log_problems(root, self.started),
