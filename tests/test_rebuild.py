@@ -153,6 +153,28 @@ def test_a_full_rebuild_reads_the_roleplay_again_and_says_so(docs, sheet, collat
     run(go())
 
 
+def test_a_rebuild_knows_which_names_are_people_and_words(docs, sheet, collator_cfg, monkeypatch):
+    async def go():
+        seen = {}
+
+        class Asking(Reading):
+            async def extract(self, messages, kind, rule=Rule()):
+                seen["people"], seen["words"] = self.docs.confirmed_people(), self.docs.words()
+                seen["shared"] = list(self.shared_names)
+                return await super().extract(messages, kind, rule)
+
+        monkeypatch.setattr(collation_cog, "Collator", Asking)
+        collator_cfg.chunk_chars = 4000
+        sheet("Wren", **{CANON_NOTES: "- Wren kept bees once."})
+        docs.set_person("dana_posts", True)
+        docs.set_word("saltwine", True)
+        cog = rebuild_cog(docs, collator_cfg, canon=["Wren keeps the Gull Rock lighthouse."], lore=[], since_seen={})
+        cog.collator.shared_names = ["Keeper"]
+        await cog.rebuild_canon()
+        assert seen == {"people": ["dana_posts"], "words": ["saltwine"], "shared": ["Keeper"]}
+    run(go())
+
+
 def test_a_rebuild_counts_first_and_tells_the_owner_at_each_tenth(docs, sheet, collator_cfg, monkeypatch):
     async def go():
         monkeypatch.setattr(collation_cog, "Collator", Reading)

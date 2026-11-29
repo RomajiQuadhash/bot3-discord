@@ -44,6 +44,10 @@ from settings import resolve_path
 
 
 
+# What names mean: other names for a sheet, words of the setting, people, and who posts here.
+NAME_LISTS = ("aliases.json", "words.json", "people.json", "players.json")
+
+
 class Collation(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
@@ -602,6 +606,8 @@ class Collation(commands.Cog):
                 self._save_record(record_path, record)
             staged = Collator(DocsStore(staging), self._notes_llm(), self.cfg)
             staged.log_root = root  # the report and the source log stay in the real folder
+            self._lend_name_lists(staging)
+            staged.shared_names = list(getattr(self.collator, "shared_names", []))
 
             rules = self.rules.load()
             read, notes = record["read"], record["notes"]
@@ -740,6 +746,19 @@ class Collation(commands.Cog):
             )
             self.logger.info(summary)
             return summary
+
+    def _lend_name_lists(self, folder: Path) -> None:
+        """Give a side folder the live lists of what names mean.
+
+        Notes taken in a side folder are filed by that folder's own lists.
+        Without these it would not know which names a moderator said are a
+        person, a word of the setting, or another name for a species.
+        """
+        (folder / "state").mkdir(parents=True, exist_ok=True)
+        for name in NAME_LISTS:
+            source = self.docs.root / "state" / name
+            if source.exists():
+                shutil.copy2(source, folder / "state" / name)
 
     @staticmethod
     def _save_record(path: Path, record: dict) -> None:
