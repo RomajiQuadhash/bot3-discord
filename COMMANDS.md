@@ -282,6 +282,7 @@ outrank the description.
 | `/notes species apply` | Marks every name left in `species-candidates.txt` as a species, after you have deleted the lines that are not. Notes about a kind are then moved from the worlds' notes and the characters' sheets onto that species' own sheet, and notes about a named character are moved off a species' sheet onto theirs. |
 | `/notes kind <name> <species or character>` | Says whether a sheet is one character or a species: a kind of creature or people. A species is never played as one character. Its notes are given to the bot whenever one of that kind is in a scene. Marking a sheet also moves notes that open with a named character's name to that character's own sheet. A name with no sheet yet can be marked too, so that no character is ever made of it. `character` turns it back. |
 | `/notes kind <name> word` | For a name that is neither: a word of the setting, such as a piece of slang, that ended up with a character sheet. The sheet is set aside, its notes move to the world's notes, and nothing is filed as a character under that name again. |
+| `/notes kind <name> person` | For a sheet filed under the name of someone on the server, such as a Discord handle, holding details that are really about their characters or should not be on file at all. The sheet is set aside with its notes, which are not moved anywhere, and nothing is filed under that name again, from descriptions or from roleplay. |
 
 Things to know when using them:
 
@@ -311,6 +312,10 @@ Things to know when using them:
   character, can be chosen to speak, and collects notes about anyone of that
   kind. `/notes show`, `remove`, `edit` and the rest work on a species sheet
   as on any other.
+- **A person is not a character.** The bot does not play anyone under the
+  name of a person who posts on the server, and takes no roleplay notes
+  under such a name. If a sheet exists under someone's handle anyway, mark
+  it with `/notes kind <name> person`.
 - **Two characters never share a sheet.** Notes about "Ada and Bram" are
   filed on Ada's sheet and on Bram's, each getting the notes that name them.
 

@@ -470,3 +470,74 @@ def test_the_list_and_the_command_can_both_mark_a_word(docs, sheet, collator_cfg
         await notes_cog.Notes.kind.callback(cog, back, name="Saltspeak", kind=SimpleNamespace(value="character"))
         assert docs.words() == ["Gullwise"]
     run(go())
+
+
+# --- a species' name inside a character's name ---------------------------------------------------
+MOSS = "Marsh Hound Moss"
+
+
+def test_talk_of_the_species_is_not_talk_of_a_character_whose_name_contains_it():
+    names = [MOSS, "Wren"]
+    c = decide(scene(("Dana", "A marsh hound steps onto the path.")), names, respond="addressed", kinds=[HOUND])
+    assert (c.reply, c.lead, c.cast, c.reason) == (True, "", [], "a kind of creature was named")
+    # His own name, whole or in part, still reaches him.
+    assert decide(scene(("Dana", "Moss, come here.")), names, respond="addressed", kinds=[HOUND]).lead == MOSS
+    assert decide(scene(("Dana", "Marsh Hound Moss, come here.")), names, respond="addressed", kinds=[HOUND]).lead == MOSS
+    # Without the species marked, the old behaviour: half his name is enough.
+    assert decide(scene(("Dana", "A marsh hound steps onto the path.")), names, respond="addressed").lead == MOSS
+
+
+def test_notes_on_the_kind_do_not_go_to_a_character_whose_name_contains_the_kind(docs, sheet, collator_cfg):
+    sheet(HOUND, **{CANON_NOTES: "- Marsh Hounds hunt in threes.\n- Marsh Hound Moss guards the ferry at night.\n"
+                                 "- Moss bit a tax collector.\n- A Marsh Hound cannot cross salt water."})
+    sheet(MOSS, **{CANON_NOTES: "- Marsh Hound Moss is missing an ear."})
+    docs.set_species(HOUND, True)
+    assert Collator(docs, None, collator_cfg).move_individuals_off(HOUND) == 2
+    kind = parse_sheet(docs.character_sheet(HOUND))[1][CANON_NOTES].splitlines()
+    assert kind == ["- Marsh Hounds hunt in threes.", "- A Marsh Hound cannot cross salt water."]
+    assert "guards the ferry" in docs.character_sheet(MOSS) and "tax collector" in docs.character_sheet(MOSS)
+
+
+# --- a name that is a person's, not a character's ---------------------------------------------------
+def test_a_persons_handle_loses_its_sheet_and_never_gets_one_again(docs, sheet, collator_cfg):
+    sheet("Wren", **{CANON_NOTES: "- Wren keeps the lighthouse."})
+    path = sheet("danaplays", **{WORLDS: "- Saltmere", OBSERVED: "- danaplays keeps a lighthouse.\n- danaplays fears deep water."})
+    collator = Collator(docs, None, collator_cfg)
+    assert collator.retire_person("DanaPlays") == 2
+    assert not path.exists() and list((docs.root / "_superseded").glob("*-a-person/danaplays.md"))
+    assert docs.confirmed_people() == ["danaplays"] and "danaplays" in docs.people()
+    assert docs.character_names() == ["Wren"]
+    # Nothing was moved anywhere: it cannot be told whose each note really was.
+    assert "deep water" not in docs.character_sheet("Wren")
+
+    class Insisting(Collator):
+        async def _ask(self, instructions, content, schema):
+            assert "people who write here, not characters: danaplays." in content
+            return {"characters": [{"name": "danaplays", "facts": ["danaplays owns a brass key."]},
+                                   {"name": "Wren", "facts": ["Wren owns a brass key."]}], "world": []}, False
+
+    collator_cfg.chunk_chars = 4000
+    for kind in ("canon", "lore"):
+        batch = [SourceMessage(1, "characters", "danaplays", "Wren owns a brass key.", False, "Saltmere")]
+        run(Insisting(docs, None, collator_cfg).ingest(batch, kind))
+    assert docs.character_names() == ["Wren"] and "brass key" in docs.character_sheet("Wren")
+
+
+def test_the_command_marks_a_person_and_can_take_it_back(docs, sheet):
+    async def go():
+        sheet("danaplays", **{OBSERVED: "- danaplays keeps a lighthouse."})
+        cog = notes_cog_for(docs)
+        i = Interaction(Channel(1), moderator=True)
+        await notes_cog.Notes.kind.callback(cog, i, name="danaplays", kind=SimpleNamespace(value="person"))
+        assert i.private and "a person here, not a character" in i.text and "set aside, not deleted" in i.text
+        assert docs.confirmed_people() == ["danaplays"] and docs.character_names() == []
+        rp, _ = make_roleplay(docs)
+        sheet("danaplays", **{OBSERVED: "- Put back by hand."})
+        assert rp._playable() == [], "a sheet that turns up again under the name is still not played"
+        listing = Interaction(Channel(1), moderator=True)
+        await notes_cog.Notes.species.callback(cog, listing)
+        assert "People here, never filed as characters**: danaplays" in listing.text
+        back = Interaction(Channel(1), moderator=True)
+        await notes_cog.Notes.kind.callback(cog, back, name="danaplays", kind=SimpleNamespace(value="character"))
+        assert docs.confirmed_people() == []
+    run(go())

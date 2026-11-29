@@ -434,6 +434,31 @@ The list is kept in `state/species.json` in the docs folder. The sheets
 themselves stay with the character sheets, so every `/notes` command works
 on them.
 
+## People are not characters
+
+The bot reads who posts, and a message's poster is not its subject. Even so,
+the model sometimes reports what a person's characters do under the
+person's own name, and a sheet appears under a Discord handle. Such a sheet
+is never played, but it can still be drawn on by `/discuss`, and it is
+information about a real person's account that should not be on file.
+
+`/notes kind <name> person` deals with one:
+
+- The sheet is set aside in `_superseded/`, with its notes. They are not
+  moved to any character, because it cannot be told whose each one was.
+  Open the file to move anything worth keeping by hand, with `/notes add`.
+- The name goes in `state/people.json`. Nothing is filed under it again,
+  from descriptions or from roleplay, and when the model reads messages by
+  or about that person it is told the name is a person's.
+- `/notes species` lists the names marked this way.
+
+Setting a sheet aside does not erase it: the file stays in `_superseded/`,
+and so do the copies in earlier backups there. Delete those by hand if the
+information should not exist at all.
+
+A name that is both a person's and a character's goes in `rp.shared_names`
+instead, and is left alone.
+
 ## How freely it plays
 
 `rp.style` in `settings.toml` sets how closely the bot keeps to its notes

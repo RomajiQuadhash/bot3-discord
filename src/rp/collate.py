@@ -503,7 +503,7 @@ def chunk_messages(messages: list[SourceMessage], max_chars: int) -> list[list[S
 
 def transcript(
     messages: list[SourceMessage], max_chars: int, rule: Rule = Rule(), kinds: list[str] | tuple[str, ...] = (),
-    words: list[str] | tuple[str, ...] = (),
+    words: list[str] | tuple[str, ...] = (), people: list[str] | tuple[str, ...] = (),
 ) -> str:
     first = messages[0]
     world = rule.world or first.world
@@ -518,6 +518,11 @@ def transcript(
         lines.append(
             f"(These are words used in this setting, not characters: {', '.join(words)}. "
             "Never report one of them as a character.)"
+        )
+    if people:
+        lines.append(
+            f"(These are people who write here, not characters: {', '.join(people)}. Never report one of them "
+            "as a character. What their characters do is reported under the character's own name.)"
         )
     if rule.character_prefix:
         lines.append(
@@ -582,8 +587,10 @@ class Collator:
         text = " ".join([messages[0].source, *(m.text for m in messages)])
         kinds = [k for k in self.docs.kind_names() if names_kind(k, text)][:8]
         words = [w for w in self.docs.words() if mention_position(w, text) >= 0][:8]
+        posted = " ".join([text, *(m.author for m in messages)])
+        people = [p for p in self.docs.confirmed_people() if mention_position(p, posted) >= 0][:8]
         data, cut_off = await self._ask(
-            INSTRUCTIONS[kind], transcript(messages, self.cfg.chunk_chars, rule, kinds, words), EXTRACT_SCHEMA
+            INSTRUCTIONS[kind], transcript(messages, self.cfg.chunk_chars, rule, kinds, words, people), EXTRACT_SCHEMA
         )
         characters = [
             c
@@ -939,6 +946,14 @@ class Collator:
             for character in [c for c in data["characters"] if alias_key(c["name"]) in words]:
                 data["world"] += [f for f in character["facts"] if f not in data["world"]]
             data["characters"] = [c for c in data["characters"] if alias_key(c["name"]) not in words]
+        # A name a moderator said is a person's gets no sheet, from any source.
+        # What was reported under it is dropped: it cannot be told whose it is.
+        confirmed = {alias_key(person) for person in self.docs.confirmed_people()}
+        if confirmed:
+            data["characters"] = [
+                c for c in data["characters"]
+                if alias_key(c["name"]) not in confirmed and alias_key(self._resolve_name(c["name"])) not in confirmed
+            ]
         if rule.restricted:
             # Everything learned from a restricted source carries the mark, so
             # it is only used where the server allows restricted notes.
@@ -1439,6 +1454,34 @@ class Collator:
         counts["gathered"] = self.gather_species_notes()
         return counts
 
+    def retire_person(self, name: str) -> int:
+        """A name that belongs to a person here, not to a character: take its sheet away. Returns the notes on it.
+
+        The notes are not moved anywhere, because it cannot be told which
+        character each was really about. The sheet is set aside, not
+        deleted, so a person can look through it. The name is remembered, and
+        nothing is filed under it again.
+        """
+        root = self.docs.root
+        sheets = {alias_key(sheet): sheet for sheet in self.docs.character_names()}
+        title = sheets.get(alias_key(name), " ".join(name.split()))
+        self.docs.set_species(title, False)
+        self.docs.set_word(title, False)
+        self.docs.set_person(title, True)
+        path = root / "characters" / f"{slugify(title)}.md"
+        if alias_key(name) not in sheets or not path.exists():
+            return 0
+        _, sections = parse_sheet(path.read_text(encoding="utf-8"))
+        count = sum(len(_bullets(body)) for section, body in sections.items() if section != WORLDS)
+        aside = root / "_superseded" / f"{time.strftime('%Y-%m-%d-%H%M')}-a-person"
+        aside.mkdir(parents=True, exist_ok=True)
+        path.rename(aside / path.name)
+        self._report(
+            f"\n## Not a character {time.strftime('%Y-%m-%d %H:%M')}\n\n- Set aside the sheet **{title}**: the name is a "
+            f"person's here. Its {count} notes were not moved anywhere."
+        )
+        return count
+
     def retire_word(self, name: str) -> int:
         """A name that is neither a character nor a species: take its sheet away. Returns the notes moved.
 
@@ -1551,11 +1594,19 @@ class Collator:
         kinds = {alias_key(k) for k in self.docs.species()}
         others = [n for n in self.docs.character_names() if alias_key(n) not in kinds and n != title]
         also = self.other_names()
+        own = re.compile(
+            r"(?<![\w-])(?:" + "|".join(
+                r"\s+".join(re.escape(w) for w in name.split()) + r"(?:e?s)?"
+                for name, kind in self.docs.kind_names().items() if alias_key(kind) == alias_key(title)
+            ) + r")(?![\w-])", re.IGNORECASE) if alias_key(title) in kinds else re.compile(r"(?!x)x")
         moves = []
         for section in (CANON_NOTES, OBSERVED):
             keep = []
             for note in _bullets(sections.get(section, "")):
-                opener = find_characters(others, note[:60], also)
+                # With the species' own name set aside: "Marsh Hounds hunt in threes." is
+                # not about a character called "Marsh Hound Moss", though it opens with half his name.
+                start = re.sub(own, lambda m: " " * len(m.group(0)), note[:60])
+                opener = find_characters(others, start, also)
                 if opener and opener[0][0] <= 4:
                     moves.append((note, section, opener[0][1]))
                 else:

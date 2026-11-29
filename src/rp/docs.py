@@ -9,6 +9,7 @@ Layout under the docs folder (none of it is ever committed):
     state/voices.json     which character each recent bot message was spoken as
     state/species.json    sheets that are a kind of creature or people, not one character
     state/words.json      names that are a word of the setting, not a character or a species
+    state/people.json     names a moderator said are a person here, never to be given a sheet
     output/rp_output.md   every reply the bot has written, for review
 """
 from __future__ import annotations
@@ -144,9 +145,26 @@ class DocsStore:
         return self._titles("worlds")
 
     def people(self) -> set[str]:
-        """Names of the people who post on the server, as collected while reading it."""
+        """Names of the people who post on the server: collected while reading it, or named by a moderator."""
         path = self.root / "state" / "players.json"
-        return set(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else set()
+        seen = set(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else set()
+        return seen | set(self.confirmed_people())
+
+    def confirmed_people(self) -> list[str]:
+        """Names a moderator said belong to a person here, not to a character.
+
+        Stronger than the names collected while reading: nothing at all is
+        filed under one of these, from descriptions or from roleplay.
+        """
+        path = self.root / "state" / "people.json"
+        return list(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else []
+
+    def set_person(self, name: str, on: bool) -> None:
+        marked = [n for n in self.confirmed_people() if alias_key(n) != alias_key(name)]
+        if on:
+            marked.append(" ".join(name.split()))
+        path = self.root / "state" / "people.json"
+        path.write_text(json.dumps(sorted(marked), indent=2, ensure_ascii=False), encoding="utf-8")
 
     def species(self) -> list[str]:
         """Names a moderator marked as a species: a kind of creature or people, not one character.

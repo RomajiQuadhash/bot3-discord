@@ -270,12 +270,22 @@ def decide(
     # speaking to them. Characters the bot has already voiced in this scene
     # stay the bot's: a line such as "Wren looks tired." about one of those
     # is a remark, not a takeover.
+    # A species' name may be part of a character's: "Marsh Hound Moss". Talk
+    # of a marsh hound is not talk of Moss, so the species' names are looked
+    # for alongside the characters', and where one stands whole, the word is
+    # taken to mean the species.
+    species = [k for k in kinds or [] if not any(same_name(k, n) for n in names)]
+
+    def named(pool: list[str], text: str) -> list[tuple[int, str]]:
+        found = find_characters([*pool, *species], text, also) if species else find_characters(pool, text, also)
+        return [(position, name) for position, name in found if name not in species]
+
     voiced = {sheet_name(m.author) for m in history if m.is_bot}
     written: dict[str, str] = {}
     for message in history:
         if message.is_bot:
             continue
-        for _, name in find_characters(names, message.text, also):
+        for _, name in named(names, message.text):
             if name in voiced or name == pinned or name in written:
                 continue
             mine = [name, *(old for old, sheet in also.items() if sheet == name)]
@@ -298,7 +308,7 @@ def decide(
         return silent("replies are off" if respond == "off" else "nothing to answer")
 
     available = [n for n in names if free(n)]
-    addressed = find_characters(available, trigger.text, also)
+    addressed = named(available, trigger.text)
     replied_to = sheet_name(replied_to) if replied_to else ""
 
     # Out-of-character asides are left alone unless the bot itself is mentioned.
@@ -348,7 +358,7 @@ def decide(
     # part of the scene (voiced by the bot earlier, or named in recent messages).
     scene_text = " ".join(m.text for m in history if not m.is_bot)
     earlier_voices = [sheet_name(history[i].author) for i in reversed(bot_turns)]
-    in_scene = [n for _, n in find_characters(available, scene_text, also)]
+    in_scene = [n for _, n in named(available, scene_text)]
     cast: list[str] = []
     for name in [lead, *(n for _, n in addressed), *earlier_voices, *in_scene]:
         if name and name != NARRATOR and free(name) and not any(same_name(name, c) for c in cast):
