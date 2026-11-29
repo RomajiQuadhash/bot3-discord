@@ -353,11 +353,41 @@ class Bot(commands.Bot):
         await self._show_online()
         self.logger.info(f"Bot is ready! Logged in as {self.user} (ID: {self.user.id})")
         self._check_access()
+        await self._leave_other_servers()
+
+    async def _leave_other_servers(self) -> int:
+        """Leave every server but the one in GUILD_ID. Returns how many were left.
+
+        What the bot knows is one server's setting, so it has no business in
+        another. It only leaves while it can see its own server: if GUILD_ID
+        is wrong, the server it would be walking out of may be the right one.
+        """
+        section = getattr(self.settings, "server", None)
+        if not getattr(section, "leave_other_servers", True):
+            return 0
+        others = [guild for guild in self.guilds if guild.id != self.guild_id]
+        if not others:
+            return 0
+        if self.get_guild(self.guild_id) is None:
+            self.logger.warning(
+                f"In {len(others)} server(s), none of them the one in GUILD_ID. Not leaving any: check GUILD_ID first."
+            )
+            return 0
+        left = 0
+        for guild in others:
+            try:
+                await guild.leave()
+                left += 1
+                self.logger.warning(f"Left a server other than the one in GUILD_ID (server ID {guild.id})")
+            except discord.HTTPException as error:
+                self.logger.warning(f"Could not leave a server other than the one in GUILD_ID (ID {guild.id}): {error}")
+        return left
 
     async def on_guild_join(self, guild: discord.Guild) -> None:
         """Finish setting up when the bot is invited while it is already running."""
         if guild.id != self.guild_id:
-            self.logger.warning("Joined a server other than the one in GUILD_ID; ignoring it")
+            if not await self._leave_other_servers():
+                self.logger.warning("Joined a server other than the one in GUILD_ID; ignoring it")
             return
         self.logger.info("Joined the configured server")
         await self._sync_commands()

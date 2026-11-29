@@ -132,8 +132,10 @@ So the bot is built to stay in its one server:
   or only the people listed in `DM_ALLOWED_IDS` if you set that. It asks
   Discord whether the person is a member; anyone else gets one short
   refusal and is then ignored.
-- If it is added to another server it does nothing there, and says so in
-  its log.
+- If it finds itself in another server, at start-up or when someone adds
+  it, it leaves, and says so in its log. It will not leave anything while it
+  cannot see its own server, in case `GUILD_ID` is mistyped.
+  `server.leave_other_servers = false` makes it stay and do nothing there.
 
 Two things are yours to do:
 

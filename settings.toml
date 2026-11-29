@@ -12,6 +12,14 @@ backend = "local"
 # Upper bound on how long one reply may take to generate, in seconds.
 max_seconds = 45
 
+[server]
+# The bot belongs to the one server named in GUILD_ID, because its notes are
+# that server's setting. If it finds itself in any other server, at start-up
+# or when someone adds it, it leaves. It never leaves while it cannot see its
+# own server, in case GUILD_ID is wrong. Set this to false to have it stay in
+# other servers and do nothing there.
+leave_other_servers = true
+
 [host]
 # While the bot runs, ask Windows not to put the PC to sleep for being idle.
 # A sleeping PC means an offline bot. This changes no power settings and ends
