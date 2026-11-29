@@ -202,6 +202,25 @@ def test_a_rebuild_counts_first_and_tells_the_owner_at_each_tenth(docs, sheet, c
     run(go())
 
 
+def test_how_often_the_owner_is_told_is_a_setting(docs, sheet, collator_cfg, monkeypatch):
+    async def told_with(percent):
+        monkeypatch.setattr(collation_cog, "Collator", Reading)
+        collator_cfg.chunk_chars = 30  # one message to a batch
+        collator_cfg.owner_progress_percent = percent
+        canon = [f"Wren keeps lighthouse number {n} on the rock." for n in range(4)]
+        lore = [f"Wren sold brass key number {n} at the fair." for n in range(6)]
+        cog = rebuild_cog(docs, collator_cfg, canon=canon, lore=lore, since_seen={})
+        await cog.rebuild_everything()
+        return [text.split(" is ")[1].split(" done")[0] for text in cog.told]
+
+    async def go():
+        sheet("Wren", **{CANON_NOTES: "- Wren kept bees once."})
+        assert await told_with(25) == ["25%", "50%", "75%"], "after 30%, 50% and 80% of ten messages"
+        assert await told_with(50) == ["50%"]
+        assert await told_with(0) == [], "0 sends nothing"
+    run(go())
+
+
 def test_a_rebuild_of_the_descriptions_alone_leaves_roleplay_notes_and_stays_quiet(docs, sheet, collator_cfg, monkeypatch):
     async def go():
         monkeypatch.setattr(collation_cog, "Collator", Reading)

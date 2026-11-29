@@ -642,20 +642,23 @@ class Collation(commands.Cog):
             began, read_at_start = time.time(), read
 
             async def progressed() -> None:
-                """Say how far along this is, and tell the owner each time another tenth is done."""
+                """Say how far along this is, and tell the owner each time another step of it is done."""
                 total = max(record["total"], read)
                 share = int(100 * read / total) if total else 100
                 done_now = read - read_at_start
                 left = (total - read) * (time.time() - began) / done_now if done_now else None
                 about = f" About {status.duration(left)} left." if left is not None and read < total else ""
                 self._job_detail = f"{read} of {total} messages re-read ({share}%), {notes} notes so far.{about}"
-                tenth = share // 10
-                if 0 < tenth < 10 and tenth > record.get("told", 0):
-                    record["told"] = tenth
+                # How often is a setting: every 10% suits a rebuild of many hours,
+                # and is a flood of messages when a faster machine does it in minutes.
+                step = int(getattr(self.cfg, "owner_progress_percent", 10))
+                reached = share - share % step if step > 0 else 0
+                if 0 < reached < 100 and reached > record.get("told_percent", 0):
+                    record["told_percent"] = reached
                     self._save_record(record_path, record)
                     what = "full rebuild of my notes" if everything else "rebuild of my notes from the descriptions"
                     await self._tell_owner(
-                        f"The {what} is {tenth * 10}% done: {read} of {total} messages re-read, {notes} notes so far.{about}"
+                        f"The {what} is {reached}% done: {read} of {total} messages re-read, {notes} notes so far.{about}"
                     )
 
             for kind, channel_id in wanted:

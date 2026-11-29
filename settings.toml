@@ -179,6 +179,12 @@ ooc_run = 3
 # line when they finish, whatever this is set to.
 announce_catch_up = true
 announce_min_messages = 500
+# During a rebuild the bot sends its owner a direct message each time this
+# much more of it is done, in percent: 10 means at 10%, 20% and so on, 25
+# means three messages, 50 means one at the half-way mark. 0 sends none,
+# which suits a fast machine that finishes a rebuild in minutes. /status
+# shows the progress either way.
+owner_progress_percent = 10
 # Also learn from the channels the bot roleplays in (never from its own replies).
 include_rp_channels = true
 # Size of one batch of messages handed to the model, in characters.

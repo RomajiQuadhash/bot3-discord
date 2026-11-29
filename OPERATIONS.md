@@ -132,6 +132,9 @@ moved about and you want them checked against the server.
   until it is done. A restart carries on from the last finished batch.
 - It posts in the status channel when it starts, after a restart, and when
   it has finished. `/status` shows how far it has got.
+- It sends you, the owner, a direct message every 10% of the way. Set
+  `owner_progress_percent` under `[collate]` to change the step, or to 0
+  for no messages, which suits a fast machine.
 
 ### A new version of the code, or a different model
 
