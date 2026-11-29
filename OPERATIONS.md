@@ -136,6 +136,16 @@ Player tags on names ("Rook (pat)") are ignored when filing notes. On a
 server where two different characters share a name and the tag is what tells
 them apart, turn this off with `collate.ignore_name_tags = false`.
 
+A name joined with "and", "&" or "+", such as "Ada and Bram", is taken to be
+several characters. Notes reported under it are filed on each character's
+own sheet: a note goes to whoever it names, and to all of them when it names
+none. A sheet already on file under such a name is taken apart the same way
+at the next check for new messages, after a backup, and the old sheet is set
+aside in `_superseded/`. If a name like that is one character on your
+server, list it in `collate.joint_names` and it is left whole. Names where a
+piece is not a name of its own, such as "Beauty and the Beast", are left
+whole without being listed.
+
 ## Rules for particular channels
 
 `channel-rules.toml` in the docs folder states conventions the bot cannot

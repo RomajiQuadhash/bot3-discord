@@ -317,6 +317,7 @@ class Collation(commands.Cog):
             return "A collation run is already in progress."
         async with self._running:
             self._begin("Checking for new messages")
+            self._split_joint_sheets()
             totals = {"messages": 0, "characters": 0, "world": 0, "sources": 0}
             self._unreadable = 0
             # The progress files describe the big read at start-up; a routine
@@ -765,6 +766,16 @@ class Collation(commands.Cog):
         channel = self.bot.notice_channel()
         if channel is not None:
             await channel.send(f"-# {text}"[:1900], allowed_mentions=discord.AllowedMentions.none())
+
+    def _split_joint_sheets(self) -> int:
+        """Take apart sheets filed under several characters' names at once, after a backup."""
+        if not self.collator.joint_sheets():
+            return 0
+        self._backup_sheets()
+        self.collator._report(f"\n## Joint sheets split {time.strftime('%Y-%m-%d %H:%M')}\n")
+        done = self.collator.split_joint_sheets()
+        self.logger.info(f"Split {len(done)} sheets that were filed under several characters' names")
+        return len(done)
 
     def _backup_sheets(self) -> None:
         """Copy the sheets aside before a correction pass changes them."""

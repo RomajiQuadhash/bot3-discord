@@ -18,6 +18,7 @@ import hashlib
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -70,6 +71,8 @@ a character comes from, is a fact about that character, not about the world.
 - Use each character's full name exactly as written. Different versions of a character are \
 different characters: a prefix, suffix or extra word that marks a version ("Robo-Ada", \
 "Old Ada") is part of the name, so never shorten it or merge it with the plain name.
+- One entry is one character. When the text speaks of two characters together, report each \
+under their own name, never as a pair such as "Ada and Bram".
 - The person who posted a line is not its subject. Report a character only when the text \
 itself names or describes them.
 - State only what the text says. Do not infer, interpret or guess: no "suggesting", "implying", \
@@ -203,6 +206,49 @@ def match_sheet(name: str, known: list[str]) -> str | None:
             return existing
     loose = [existing for existing in known if same_character(existing, name)]
     return loose[0] if len(loose) == 1 else None
+
+
+_JOINER = re.compile(r"\s+(?:and|&|\+)\s+", re.IGNORECASE)
+# What a piece of a joined name starts with when it is not a name: "Ada and her crew".
+_NOT_A_NAME = {
+    "the", "a", "an", "his", "her", "their", "its", "my", "your", "our", "some", "other", "others",
+    "co", "company", "friends", "crew", "family", "everyone", "all", "more", "sons", "daughters",
+}
+
+
+def joint_parts(name: str, single: tuple[str, ...] | list[str] = ()) -> list[str]:
+    """The separate characters in a name such as "Ada and Bram", or [] when it is one name.
+
+    A name counts as several only when it is joined by "and", "&" or "+" and
+    every piece reads as a name of its own. "Beauty and the Beast" and
+    "Captain Ada and her crew" stay whole, and so does any name listed in
+    `single`, which is the owner's list of names that are one character.
+    """
+    name = " ".join(name.split())
+    if not _JOINER.search(name) or alias_key(name) in {alias_key(s) for s in single}:
+        return []
+    pieces = [p.strip(" ,") for joined in _JOINER.split(name) for p in re.split(r",\s+", joined)]
+    pieces = [p for p in pieces if p]
+    for piece in pieces:
+        first = piece.split()[0]
+        if not (first[:1].isupper() or first[:1].isdigit()) or fold(first) in _NOT_A_NAME:
+            return []
+    unique = list(dict.fromkeys(pieces))
+    return unique if len(unique) > 1 else []
+
+
+def split_facts(parts: list[str], facts: list[str]) -> dict[str, list[str]]:
+    """Share out the notes taken for several characters at once.
+
+    A note goes to whichever of them it names. One that names none of them,
+    such as "They share a house.", is about all of them.
+    """
+    shared: dict[str, list[str]] = {part: [] for part in parts}
+    for fact in facts:
+        named = [part for part in parts if mention_position(part, fact) >= 0]
+        for part in named or parts:
+            shared[part].append(fact)
+    return shared
 
 
 @dataclass(frozen=True)
@@ -491,6 +537,86 @@ class Collator:
                 return merged(name)
         return match_sheet(name, self.docs.character_names()) or name
 
+    def _one_character(self) -> list[str]:
+        """Names joined by "and" that the owner says are one character."""
+        return list(getattr(self.cfg, "joint_names", []) or [])
+
+    def _separate(self, characters: list[dict]) -> list[dict]:
+        """Turn an entry for several characters at once into one entry each."""
+        apart: dict[str, dict] = {}
+        for character in characters:
+            parts = joint_parts(character["name"], self._one_character())
+            shares = split_facts(parts, character["facts"]) if parts else {character["name"]: character["facts"]}
+            for name, facts in shares.items():
+                if not facts:
+                    continue
+                entry = apart.setdefault(alias_key(name), {"name": name, "facts": []})
+                entry["facts"] += [f for f in facts if f not in entry["facts"]]
+        return list(apart.values())
+
+    def joint_sheets(self) -> list[tuple[Path, str, list[str]]]:
+        """Sheets on file that are filed under several characters' names at once."""
+        found = []
+        for path in sorted((self.docs.root / "characters").glob("*.md")):
+            title, _ = parse_sheet(path.read_text(encoding="utf-8"))
+            parts = joint_parts(title, self._one_character())
+            if parts:
+                found.append((path, title, parts))
+        return found
+
+    def split_joint_sheets(self) -> list[tuple[str, list[str]]]:
+        """Take apart every sheet that is filed under several characters' names. Uses no model.
+
+        Each note goes to the character it names, and to all of them when it
+        names none. A description is copied to each. The old sheet is set
+        aside, not deleted. Returns (old title, the sheets it went to).
+        """
+        done = []
+        root = self.docs.root
+        log = self.log_root / "state" / "provenance.jsonl"
+        for path, title, parts in self.joint_sheets():
+            _, sections = parse_sheet(path.read_text(encoding="utf-8"))
+            others = [n for n in self.docs.character_names() if alias_key(n) != alias_key(title)]
+            # Each part goes to its own sheet if there is one, and never back to this one.
+            targets = {part: match_sheet(part, others) or part for part in parts}
+            moved: dict[str, list[str]] = {}
+            for section, body in sections.items():
+                if section == WORLDS:
+                    continue
+                notes = _bullets(body)
+                if notes:
+                    for part, share in split_facts(parts, notes).items():
+                        name = targets[part]
+                        target = root / "characters" / f"{slugify(name)}.md"
+                        for note in share:
+                            self._move_note(note, section, title, target, name, "the sheet was for several characters")
+                            moved.setdefault(target.relative_to(root).as_posix(), []).append(note)
+                elif body.strip():
+                    for name in targets.values():
+                        target = root / "characters" / f"{slugify(name)}.md"
+                        there_title, there = parse_sheet(target.read_text(encoding="utf-8")) if target.exists() else ("", {})
+                        if body.strip() not in there.get(section, ""):
+                            there[section] = (there.get(section, "") + "\n\n" + body.strip()).strip()
+                            target.write_text(render_sheet(there_title or name, there), encoding="utf-8")
+            for name in targets.values():
+                for world in _bullets(sections.get(WORLDS, "")):
+                    self._note_world(root / "characters" / f"{slugify(name)}.md", world)
+            # Where each note came from follows it to its new sheet.
+            old = path.relative_to(root).as_posix()
+            if log.exists() and moved:
+                entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
+                with open(log, "a", encoding="utf-8") as fh:
+                    for entry in entries:
+                        for file, notes in moved.items():
+                            if entry.get("file") == old and entry.get("fact") in notes:
+                                fh.write(json.dumps({**entry, "file": file}, ensure_ascii=False) + "\n")
+            aside = root / "_superseded" / f"{time.strftime('%Y-%m-%d-%H%M')}-split"
+            aside.mkdir(parents=True, exist_ok=True)
+            path.rename(aside / path.name)
+            self._report(f"- Split **{title}** into " + " and ".join(f"**{n}**" for n in targets.values()))
+            done.append((title, list(targets.values())))
+        return done
+
     def other_names(self) -> dict[str, str]:
         """Merged-away names that still mean a character here: {old name: sheet}."""
         return other_names(self.log_root, self.docs.character_names())
@@ -599,11 +725,21 @@ class Collator:
                 path.write_text(render_sheet(title, sections), encoding="utf-8")
         return removed
 
-    def _add_canon_text(self, name: str, messages: list[SourceMessage], section: str = CANON_TEXT) -> None:
+    def _add_canon_text(
+        self, name: str, messages: list[SourceMessage], section: str = CANON_TEXT, naming_only: bool = False
+    ) -> None:
         # Keep the description, not whatever else shared its batch: start at the
         # first message that names the character, unless the channel or thread
-        # itself is named for them.
-        if mention_position(name, messages[0].source) < 0:
+        # itself is named for them. With `naming_only`, for a batch that
+        # describes several characters, keep only the messages that name this one.
+        if naming_only and mention_position(name, messages[0].source) < 0:
+            messages = [
+                m for m in messages
+                if mention_position(name, m.text) >= 0 or (m.is_proxy and same_character(m.author, name))
+            ]
+            if not messages:
+                return
+        elif mention_position(name, messages[0].source) < 0:
             first = next(
                 (
                     i
@@ -720,6 +856,10 @@ class Collator:
                 return {key: first[key] + second[key] for key in first}
             logger.warning("Answer for a short message hit the token cap; kept the complete notes")
         data = self._apply_rule(data, messages, rule, tuple(self.docs.character_names()))
+        # "Ada and Bram" is two characters, however the model reported them.
+        reported = len(data["characters"])
+        data["characters"] = self._separate(data["characters"])
+        described_together = reported == 1 and len(data["characters"]) > 1
         if rule.restricted:
             # Everything learned from a restricted source carries the mark, so
             # it is only used where the server allows restricted notes.
@@ -742,8 +882,13 @@ class Collator:
         self.last_world_facts = list(data["world"])
 
         names = [self._resolve_name(c["name"]) for c in data["characters"]]
-        if kind == "canon" and len(names) == 1:
-            self._add_canon_text(names[0], messages, RESTRICTED_TEXT if rule.restricted else CANON_TEXT)
+        if kind == "canon" and (len(names) == 1 or described_together):
+            # One description of several characters belongs on each of their
+            # sheets, as far as it speaks of them.
+            for name in names:
+                self._add_canon_text(
+                    name, messages, RESTRICTED_TEXT if rule.restricted else CANON_TEXT, naming_only=described_together
+                )
         people, shared = self.players(), getattr(self, "shared_names", ())
         for name, character in zip(names, data["characters"]):
             if kind != "canon" and is_person(name, people, shared):

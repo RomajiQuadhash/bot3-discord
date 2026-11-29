@@ -290,6 +290,8 @@ Things to know when using them:
   not who the character is. Accents and capitals do not matter either. A
   hyphen inside a word is part of the name, so "Alternate-Rook" is a
   different character from Rook.
+- **Two characters never share a sheet.** Notes about "Ada and Bram" are
+  filed on Ada's sheet and on Bram's, each getting the notes that name them.
 
 ### Refreshing what it knows
 

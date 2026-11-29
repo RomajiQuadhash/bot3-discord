@@ -125,6 +125,10 @@ read_ooc = true
 shared_names = []
 
 [collate]
+# A name such as "Ada and Bram" is taken to be two characters: notes are filed
+# under each, and a sheet under the joint name is split up. List here, exactly
+# as written, any name with "and", "&" or "+" in it that is one character.
+joint_names = []
 # Minutes between checks for new messages after the catch-up on wake. 0 = only on wake.
 interval_minutes = 30
 # Out-of-character talk in roleplay channels is not taken into the notes:
