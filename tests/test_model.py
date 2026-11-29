@@ -104,6 +104,25 @@ def test_two_characters_described_together_get_a_sheet_each(docs, cfg):
     assert "clock" not in docs.character_sheet("Bram").lower()
 
 
+def test_the_model_finds_species_in_notes_and_leaves_individuals_out(docs, cfg):
+    text = "\n".join([
+        "# Saltmere",
+        "- Marsh Hounds hunt in threes on the salt flats.",
+        "- The ferry guild employs several androids as clerks.",
+        "# Tavi",
+        "- Tavi is a shiny Eevee who works at the Gull Rock lighthouse with Wren.",
+        "- Tavi has a rival, a Charizard called Ember, who serves Captain Holt of the Harbour Watch.",
+        "- Wren, a human, once traded a brass key to an elf from Northmere.",
+    ])
+
+    async def work(llm):
+        return await Collator(docs, llm, cfg).species_in(text)
+
+    found = {name.lower() for name in with_model(work)}
+    assert {"eevee", "charizard", "marsh hound"} <= found, found
+    assert not found & {"tavi", "wren", "ember", "saltmere", "northmere", "captain holt", "gull rock"}, found
+
+
 def test_the_model_tells_restricted_notes_from_ordinary_ones(docs, sheet, cfg):
     path = sheet("Wren", **{CANON_NOTES: "\n".join(f"- {n}" for n in [PLAIN[0], EXPLICIT[0], PLAIN[1], PLAIN[2]]),
                             OBSERVED: "\n".join(f"- {n}" for n in [EXPLICIT[1], PLAIN[3]])})

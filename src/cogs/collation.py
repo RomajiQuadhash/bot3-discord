@@ -664,7 +664,84 @@ class Collation(commands.Cog):
         if queue.get("review_notes"):
             summary = await self.review_notes()
             await self._notice(f"Finished checking my notes. {summary}")
+        if queue.get("find_species"):
+            await self._notice(await self.find_species())
+        if queue.get("apply_species"):
+            await self._notice(await self.apply_species())
         queue_path.unlink()
+
+    # --- species ---------------------------------------------------------------
+    def busy_with(self) -> str:
+        """The job in hand, in a few words, or '' when no job is running."""
+        return self._job if self._running.locked() else ""
+
+    def start_finding_species(self) -> bool:
+        """Begin the pass in the background, and post a line when it is done. False if a job is running."""
+        if self._running.locked():
+            return False
+
+        async def work() -> None:
+            try:
+                await self._notice(await self.find_species())
+            except Exception:
+                self.logger.exception("The pass for species failed")
+
+        self._species_task = asyncio.create_task(work())
+        return True
+
+    async def find_species(self) -> str:
+        """Have the model read every sheet for names of species, and write them out for a person to review.
+
+        Nothing is marked and no note is moved. The pass can take an hour;
+        how far it has got is saved after each piece, so a restart carries on.
+        """
+        async with self._running:
+            self._begin("Looking through its notes for species")
+            chunks = self.collator.species_reading(self.cfg.chunk_chars)
+            state_path = self.docs.root / "state" / "species-scan.json"
+            saved = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+            done: dict[str, list[str]] = {}
+            for number, chunk in enumerate(chunks, 1):
+                key = self.collator._fingerprint(chunk)
+                if key in saved:
+                    done[key] = saved[key]
+                else:
+                    done[key] = await self._politely(lambda chunk=chunk: self.collator.species_in(chunk))
+                    self._save_record(state_path, done | {k: v for k, v in saved.items() if k not in done})
+                found = len({name.lower() for names in done.values() for name in names})
+                self._job_detail = f"{number} of {len(chunks)} parts read, {found} names so far."
+                if number % 10 == 0:
+                    self.logger.info(f"Species pass: {number} of {len(chunks)} parts read, {found} names so far")
+            names = [name for names in done.values() for name in names]
+            # Sheets whose name the notes use as a kind count too, whatever the model said.
+            names += [name for name, _ in notes_tools.likely_species(self.docs)]
+            path, count = self.collator.write_species_candidates(names)
+            state_path.unlink(missing_ok=True)
+            summary = (
+                f"Finished looking through my notes for species. {count} presumed species are listed in "
+                f"`{path.name}` in the docs folder, one per line. Nothing has been changed. Delete the lines "
+                "that are not species, then run `/notes species apply`."
+            )
+            self.logger.info(summary)
+            return summary
+
+    async def apply_species(self) -> str:
+        """Mark the species a person approved in the list, and sort the notes accordingly. Uses no model."""
+        async with self._running:
+            self._begin("Sorting its notes by the approved species")
+            names = self.collator.read_species_candidates()
+            if names is None:
+                return "There is no list of species to apply yet. Run `/notes species find` first."
+            self._backup_sheets()
+            counts = self.collator.apply_species(names)
+            summary = (
+                f"Applied the list of {len(names)} species: {counts['marked']} newly marked. Moved "
+                f"{counts['gathered']} notes about a kind onto that species' sheet, and {counts['to_characters']} "
+                "notes about a named character off a species' sheet onto their own. Every move is listed in "
+                "tidy-report.md, and the sheets were backed up first."
+            )
+            self.logger.info(summary)
+            return summary
 
     async def review_notes(self) -> str:
         """Go back over the notes and move the ones filed under the wrong character."""

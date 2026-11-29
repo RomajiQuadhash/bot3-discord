@@ -221,3 +221,164 @@ def test_a_name_can_be_marked_before_there_is_a_sheet_for_it(docs, sheet, collat
         await notes_cog.Notes.kind.callback(cog, gone, name=HOUND, kind=SimpleNamespace(value="character"))
         assert docs.species() == []
     run(go())
+
+
+# --- the model's pass over the notes, and the reviewed list ------------------------------
+import asyncio  # noqa: E402
+import json  # noqa: E402
+import logging  # noqa: E402
+
+import cogs.collation as collation_cog  # noqa: E402
+from rp.collate import SPECIES_FILE, WORLDS  # noqa: E402
+
+
+class Finding(Collator):
+    """A note-taker whose model names whatever the test says, for any piece of the notes."""
+
+    said = ["Marsh Hound", "Salt Wyrms", "Wren", "Pikachu", "Kraken"]
+
+    async def _ask(self, instructions, content, schema):
+        self.asked = getattr(self, "asked", 0) + 1
+        return {"species": list(self.said)}, False
+
+
+def bestiary(sheet, docs):
+    sheet("Saltmere", folder="worlds", **{
+        CANON_NOTES: "- Marsh Hounds hunt in threes.\n- Saltmere has one ferry.\n- A Salt Wyrm sleeps for a decade at a time.\n"
+                     "- Marsh Hounds fear Wren's lamp.",
+    })
+    sheet("Wren", **{CANON_NOTES: "- Wren keeps the Gull Rock lighthouse.\n- Most Marsh Hounds cannot cross salt water."})
+    sheet("Moss", **{CANON_NOTES: "- Moss is a Marsh Hound who guards the ferry."})
+
+
+def job_cog(docs, collator):
+    cog = collation_cog.Collation.__new__(collation_cog.Collation)
+    cog.docs, cog.collator, cog.cfg = docs, collator, collator.cfg
+    cog._running, cog.logger = asyncio.Lock(), logging.getLogger("test")
+    cog._job, cog._job_detail, cog._job_since = "", "", 0.0
+
+    async def politely(make_work):
+        return await make_work()
+
+    cog._politely = politely
+    return cog
+
+
+def listed(docs):
+    lines = (docs.root / SPECIES_FILE).read_text(encoding="utf-8").splitlines()
+    return [line for line in lines if line and not line.startswith("#")]
+
+
+def test_the_notes_are_read_in_pieces_that_cover_everything(docs, sheet, collator_cfg):
+    bestiary(sheet, docs)
+    pieces = Collator(docs, None, collator_cfg).species_reading(120)
+    assert len(pieces) > 2 and all(len(piece) <= 120 for piece in pieces)
+    text = "\n".join(pieces)
+    assert "# Saltmere" in text and "A Salt Wyrm sleeps" in text and "Moss is a Marsh Hound" in text
+
+
+def test_only_names_the_text_really_contains_are_kept(docs, collator_cfg):
+    collator = Finding(docs, None, collator_cfg)
+    assert run(collator.species_in("Three marsh hounds and a pikachu wait by the gate.")) == ["Marsh Hound", "Pikachu"]
+
+
+def test_the_pass_writes_a_list_to_review_and_changes_nothing(docs, sheet, collator_cfg):
+    async def go():
+        bestiary(sheet, docs)
+        sheet("Pikachu", **{CANON_NOTES: "- Pikachu is a courier who works the Saltmere ferry."})
+        (docs.root / "state" / "players.json").write_text(json.dumps(["Wren"]), encoding="utf-8")
+        collator_cfg.chunk_chars = 4000
+        collator = Finding(docs, None, collator_cfg)
+        before = {p: p.read_text(encoding="utf-8") for p in docs.root.rglob("*.md")}
+        summary = await job_cog(docs, collator).find_species()
+        assert "3 presumed species" in summary and "Nothing has been changed" in summary
+        lines = listed(docs)
+        # Most mentioned first; a plural is given as the notes have it; a person, and a name the notes never use, are left out.
+        assert [line.split("#")[0].strip() for line in lines] == ["Marsh Hound", "Pikachu", "Salt Wyrm"]
+        assert "in 3 files" in lines[0] and "HAS A SHEET" in lines[1]
+        assert docs.species() == [] and before == {p: p.read_text(encoding="utf-8") for p in docs.root.rglob("*.md")}
+        assert not (docs.root / "state" / "species-scan.json").exists()
+    run(go())
+
+
+def test_a_pass_that_was_cut_short_carries_on_from_where_it_stopped(docs, sheet, collator_cfg):
+    async def go():
+        bestiary(sheet, docs)
+        collator_cfg.chunk_chars = 120
+        collator = Finding(docs, None, collator_cfg)
+        pieces = collator.species_reading(120)
+        state = docs.root / "state" / "species-scan.json"
+        state.write_text(json.dumps({collator._fingerprint(piece): ["Marsh Hound"] for piece in pieces[:-1]}), encoding="utf-8")
+        await job_cog(docs, collator).find_species()
+        assert collator.asked == 1
+    run(go())
+
+
+def test_the_reviewed_list_is_read_without_its_remarks(docs, collator_cfg):
+    collator = Collator(docs, None, collator_cfg)
+    assert collator.read_species_candidates() is None
+    (docs.root / SPECIES_FILE).write_text(
+        "# heading\n\nMarsh Hound    # in 3 files\n  Salt  Wyrm\nMarsh Hound\n# Pikachu\n", encoding="utf-8")
+    assert collator.read_species_candidates() == ["Marsh Hound", "Salt Wyrm"]
+
+
+def test_applying_the_list_marks_the_species_and_gathers_what_is_said_of_each_kind(docs, sheet, collator_cfg):
+    async def go():
+        bestiary(sheet, docs)
+        log = docs.root / "state" / "provenance.jsonl"
+        log.write_text(json.dumps({"file": "worlds/saltmere.md", "section": CANON_NOTES,
+                                   "fact": "Marsh Hounds hunt in threes.", "source": "bestiary"}) + "\n", encoding="utf-8")
+        (docs.root / SPECIES_FILE).write_text("Marsh Hound  # in 3 files\nSalt Wyrm\n", encoding="utf-8")
+        collator = Collator(docs, None, collator_cfg)
+        summary = await job_cog(docs, collator).apply_species()
+        assert "2 newly marked" in summary and "Moved 3 notes about a kind" in summary
+        assert docs.species() == ["Marsh Hound", "Salt Wyrm"]
+
+        def notes_of(folder, name):
+            return parse_sheet((docs.root / folder / f"{name}.md").read_text(encoding="utf-8"))[1]
+
+        hound, wyrm = notes_of("characters", "marsh-hound"), notes_of("characters", "salt-wyrm")
+        assert hound[CANON_NOTES].splitlines() == ["- Marsh Hounds hunt in threes.", "- Most Marsh Hounds cannot cross salt water."]
+        assert wyrm[CANON_NOTES] == "- A Salt Wyrm sleeps for a decade at a time."
+        assert hound[WORLDS] == "- Saltmere" and wyrm[WORLDS] == "- Saltmere"
+        # What names a character, or is about the place, stays where it was.
+        assert notes_of("worlds", "saltmere")[CANON_NOTES].splitlines() == ["- Saltmere has one ferry.", "- Marsh Hounds fear Wren's lamp."]
+        assert notes_of("characters", "wren")[CANON_NOTES] == "- Wren keeps the Gull Rock lighthouse."
+        assert notes_of("characters", "moss")[CANON_NOTES] == "- Moss is a Marsh Hound who guards the ferry."
+        entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        assert any(e["file"] == "characters/marsh-hound.md" and e["source"] == "bestiary" for e in entries)
+        assert list((docs.root / "_superseded").glob("*-before-rules/worlds/saltmere.md"))
+        # Doing it again finds nothing more to do.
+        again = await job_cog(docs, collator).apply_species()
+        assert "0 newly marked" in again and "Moved 0 notes about a kind" in again
+    run(go())
+
+
+def test_the_command_starts_the_pass_or_applies_the_list(docs, sheet, collator_cfg):
+    async def go():
+        bestiary(sheet, docs)
+        cog = notes_cog_for(docs)
+        calls = []
+
+        async def apply():
+            calls.append("apply")
+            return "Applied the list."
+
+        job = SimpleNamespace(
+            busy_with=lambda: "", start_finding_species=lambda: calls.append("find") or True, apply_species=apply,
+        )
+        cog.bot.get_cog = lambda name: job
+        refused = Interaction(Channel(1))
+        await notes_cog.Notes.species.callback(cog, refused, action=SimpleNamespace(value="find"))
+        assert "permission" in refused.text and calls == []
+        find = Interaction(Channel(1), moderator=True)
+        await notes_cog.Notes.species.callback(cog, find, action=SimpleNamespace(value="find"))
+        assert find.private and SPECIES_FILE in find.text and calls == ["find"]
+        done = Interaction(Channel(1), moderator=True)
+        await notes_cog.Notes.species.callback(cog, done, action=SimpleNamespace(value="apply"))
+        assert "Applied the list." in done.text and calls == ["find", "apply"]
+        job.busy_with = lambda: "Checking for new messages"
+        busy = Interaction(Channel(1), moderator=True)
+        await notes_cog.Notes.species.callback(cog, busy, action=SimpleNamespace(value="apply"))
+        assert "another job" in busy.text and calls == ["find", "apply"]
+    run(go())

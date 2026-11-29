@@ -136,6 +136,27 @@ CONTENT_INSTRUCTIONS = (
     "of it is. List the numbers of the restricted items. If none are, give an empty list. "
     'Answer with JSON only: {{"restricted": [2, 5]}}'
 )
+SPECIES_INSTRUCTIONS = (
+    "You are reading reference notes from a roleplay server. List every species or kind of creature or "
+    "people that the notes mention: what someone or something is, not who they are. Include kinds from "
+    "published games, shows, films and books, such as each Pokemon species named, elves, androids or "
+    "dragons, as well as kinds invented for this setting. Give each name once, in the singular, spelled "
+    "as in the notes. Do not list the names or nicknames of individuals, places, worlds, organisations, "
+    "objects, jobs, ranks or titles. If the notes mention none, give an empty list. "
+    'Answer with JSON only: {"species": ["..."]}'
+)
+SPECIES_SCHEMA = {
+    "type": "object",
+    "properties": {"species": {"type": "array", "items": {"type": "string"}}},
+    "required": ["species"],
+}
+# The list a person reviews, in the docs folder: one presumed species per line.
+SPECIES_FILE = "species-candidates.txt"
+# What may stand before a kind's name at the start of a note about the kind.
+_KIND_OPENER = (
+    r"(?:(?:the|an?|all|most|many|some|every|each|any|no|wild|male|female|young|adult|baby)\s+){0,2}"
+)
+
 CONTENT_SCHEMA = {
     "type": "object",
     "properties": {"restricted": {"type": "array", "items": {"type": "integer"}}},
@@ -592,7 +613,6 @@ class Collator:
         """
         done = []
         root = self.docs.root
-        log = self.log_root / "state" / "provenance.jsonl"
         for path, title, parts in self.joint_sheets():
             _, sections = parse_sheet(path.read_text(encoding="utf-8"))
             others = [n for n in self.docs.character_names() if alias_key(n) != alias_key(title)]
@@ -621,14 +641,7 @@ class Collator:
                 for world in _bullets(sections.get(WORLDS, "")):
                     self._note_world(root / "characters" / f"{slugify(name)}.md", world)
             # Where each note came from follows it to its new sheet.
-            old = path.relative_to(root).as_posix()
-            if log.exists() and moved:
-                entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
-                with open(log, "a", encoding="utf-8") as fh:
-                    for entry in entries:
-                        for file, notes in moved.items():
-                            if entry.get("file") == old and entry.get("fact") in notes:
-                                fh.write(json.dumps({**entry, "file": file}, ensure_ascii=False) + "\n")
+            self._follow_origin(path.relative_to(root).as_posix(), moved)
             aside = root / "_superseded" / f"{time.strftime('%Y-%m-%d-%H%M')}-split"
             aside.mkdir(parents=True, exist_ok=True)
             path.rename(aside / path.name)
@@ -1236,6 +1249,181 @@ class Collator:
             sections[section] = "\n".join(f"- {n}" for n in merged)
             target.write_text(render_sheet(existing_title or title, sections), encoding="utf-8")
         self._report(f"- Moved from **{source_title}** to **{title}** ({why}): {note}")
+
+    def _follow_origin(self, old: str, moved: dict[str, list[str]]) -> None:
+        """Copy the record of where notes came from to the files they were moved to."""
+        log = self.log_root / "state" / "provenance.jsonl"
+        if not log.exists() or not moved:
+            return
+        entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
+        with open(log, "a", encoding="utf-8") as fh:
+            for entry in entries:
+                for file, notes in moved.items():
+                    if entry.get("file") == old and entry.get("fact") in notes:
+                        fh.write(json.dumps({**entry, "file": file}, ensure_ascii=False) + "\n")
+
+    def _note_files(self) -> list[Path]:
+        root = self.docs.root
+        files = [root / "world.md", *sorted((root / "worlds").glob("*.md")), *sorted((root / "characters").glob("*.md"))]
+        return [path for path in files if path.exists()]
+
+    def species_reading(self, chunk_chars: int) -> list[str]:
+        """Everything on the world and character sheets, in pieces the model can read one at a time."""
+        chunks: list[str] = []
+        current = ""
+        for path in self._note_files():
+            title, sections = parse_sheet(path.read_text(encoding="utf-8"))
+            lines = [f"# {title}"] + [
+                line for name, body in sections.items() if name != WORLDS for line in body.splitlines() if line.strip()
+            ]
+            for line in lines:
+                for start in range(0, len(line), chunk_chars):
+                    piece = line[start : start + chunk_chars]
+                    if current and len(current) + len(piece) + 1 > chunk_chars:
+                        chunks.append(current)
+                        current = ""
+                    current = f"{current}\n{piece}" if current else piece
+        if current:
+            chunks.append(current)
+        return chunks
+
+    async def species_in(self, text: str) -> list[str]:
+        """The species the model finds named in a piece of the notes. Only names the text really contains are kept."""
+        data, _ = await self._ask(SPECIES_INSTRUCTIONS, text, SPECIES_SCHEMA)
+        names = []
+        for raw in data.get("species", []) if isinstance(data.get("species", []), list) else []:
+            name = " ".join(str(raw).split()).strip(" .,;:\"'()[]")
+            if not name or len(name) > 40 or len(name.split()) > 4:
+                continue
+            # Asked for the singular, it may still give the plural: take whichever form the text has.
+            forms = [name] + [name[:-cut] for cut in (1, 2) if name.lower().endswith("s") and len(name) > cut + 2]
+            known = next((form for form in forms if names_kind(form, text)), None)
+            if known:
+                names.append(known)
+        return list(dict.fromkeys(names))
+
+    def write_species_candidates(self, names: list[str]) -> tuple[Path, int]:
+        """Write the presumed species for a person to review: one per line, most mentioned first."""
+        people = {alias_key(p) for p in self.players()}
+        worlds = {alias_key(w) for w in self.docs.world_names()}
+        sheets = {alias_key(s) for s in self.docs.character_names()}
+        marked = {alias_key(k) for k in self.docs.species()}
+        # One entry for a name and its plural, under the shorter of the two.
+        by_key: dict[str, str] = {}
+        for name in sorted(names, key=len):
+            key = fold(name)
+            singular = next((k for k in (key[:-2], key[:-1]) if key.endswith("s") and k in by_key), None)
+            by_key.setdefault(singular or key, name)
+        texts = [path.read_text(encoding="utf-8") for path in self._note_files()]
+        rows = []
+        for name in by_key.values():
+            if alias_key(name) in people or alias_key(name) in worlds:
+                continue
+            files = sum(1 for text in texts if names_kind(name, text))
+            if not files:
+                continue
+            remarks = [f"in {files} file{'s' if files != 1 else ''}"]
+            if alias_key(name) in marked:
+                remarks.append("already marked as a species")
+            elif alias_key(name) in sheets:
+                remarks.append("HAS A SHEET, which would stop being played as a character")
+            rows.append((-files, name.lower(), f"{name}    # {'; '.join(remarks)}"))
+        header = [
+            f"# Presumed species, found in the bot's notes on {time.strftime('%Y-%m-%d %H:%M')}.",
+            "# One per line. Delete the lines that are not a species: a kind of creature or people,",
+            "# as opposed to one individual. You can add lines of your own.",
+            "# Then run /notes species apply. Anything after a # is ignored.",
+            "",
+        ]
+        path = self.docs.root / SPECIES_FILE
+        path.write_text("\n".join(header + [row for _, _, row in sorted(rows)]) + "\n", encoding="utf-8")
+        return path, len(rows)
+
+    def read_species_candidates(self) -> list[str] | None:
+        """The reviewed list, or None when there is no file."""
+        path = self.docs.root / SPECIES_FILE
+        if not path.exists():
+            return None
+        names = [" ".join(line.split("#")[0].split()) for line in path.read_text(encoding="utf-8-sig").splitlines()]
+        return list(dict.fromkeys(name for name in names if name))
+
+    def apply_species(self, names: list[str]) -> dict[str, int]:
+        """Mark each of these names as a species, and sort the notes accordingly. Uses no model.
+
+        Notes on a species' own sheet that are about a named character go to
+        that character. Notes elsewhere that are about the kind go to the
+        species' sheet. Every move is listed in the tidy report.
+        """
+        sheets = {alias_key(sheet): sheet for sheet in self.docs.character_names()}
+        before = {alias_key(k) for k in self.docs.species()}
+        for name in names:
+            self.docs.set_species(sheets.get(alias_key(name), " ".join(name.split())), True)
+        kinds = self.docs.species()
+        counts = {"marked": sum(1 for k in kinds if alias_key(k) not in before), "to_characters": 0, "gathered": 0}
+        for kind in kinds:
+            counts["to_characters"] += self.move_individuals_off(kind)
+        counts["gathered"] = self.gather_species_notes()
+        return counts
+
+    def gather_species_notes(self) -> int:
+        """Move what the notes say of a species as a kind onto the species' own sheet. Uses no model.
+
+        A note is taken from a world's notes or a character's sheet when it
+        opens with the kind ("Marsh Hounds hunt in threes.", "A Marsh Hound
+        cannot cross salt water.") and names no character. A note about one
+        of that kind who has a name stays where it is.
+        """
+        kinds = self.docs.species()
+        if not kinds:
+            return 0
+        root = self.docs.root
+        species = {alias_key(kind) for kind in kinds}
+        characters = [n for n in self.docs.character_names() if alias_key(n) not in species]
+        also = self.other_names()
+        # Longest name first, so "Marsh Hound" is tried before "Hound".
+        openers = [
+            (kind, re.compile(
+                "^" + _KIND_OPENER + r"\s+".join(re.escape(w) for w in kind.split()) + r"(?:e?s)?(?:['\u2019]s?)?(?![\w-])",
+                re.IGNORECASE,
+            ))
+            for kind in sorted(kinds, key=len, reverse=True)
+        ]
+        gathered = 0
+        reported = False
+        for path in self._note_files():
+            title, sections = parse_sheet(path.read_text(encoding="utf-8"))
+            in_characters = path.parent.name == "characters"
+            if in_characters and alias_key(title) in species:
+                continue
+            world = "" if in_characters or path.name == "world.md" else title
+            moved: dict[str, list[str]] = {}
+            for section in (CANON_NOTES, OBSERVED):
+                keep = []
+                for note in _bullets(sections.get(section, "")):
+                    plain = content.plain(note)
+                    match = next(((kind, m) for kind, opener in openers if (m := opener.match(plain))), None)
+                    # Whoever else the note names, with the kind's own words set aside:
+                    # a character called "Marsh Hound Moss" must not be found in every note.
+                    rest = plain[match[1].end():] if match else ""
+                    if not match or find_characters(characters, rest, also):
+                        keep.append(note)
+                        continue
+                    kind = match[0]
+                    target = root / "characters" / f"{slugify(kind)}.md"
+                    if not reported:
+                        self._report(f"\n## Species notes gathered {time.strftime('%Y-%m-%d %H:%M')}\n")
+                        reported = True
+                    self._move_note(note, section, title, target, kind, "it is about the kind as a whole")
+                    if world:
+                        self._note_world(target, world)
+                    moved.setdefault(target.relative_to(root).as_posix(), []).append(note)
+                    gathered += 1
+                if section in sections:
+                    sections[section] = "\n".join(f"- {n}" for n in keep)
+            if moved:
+                path.write_text(render_sheet(title, sections), encoding="utf-8")
+                self._follow_origin(path.relative_to(root).as_posix(), moved)
+        return gathered
 
     def move_individuals_off(self, kind: str) -> int:
         """Move notes on a species' sheet that are about one named character to that character. Uses no model.

@@ -351,6 +351,40 @@ Once a sheet is marked as a species:
 - When reading messages that name the kind, the model is told it is a kind
   and not a character.
 
+### Finding species in bulk
+
+`/notes species find` has the model read every world and character sheet
+and list what looks like a species: kinds invented for the setting, and
+kinds from published games, shows and books. On slow hardware this takes
+up to an hour. It gives way to roleplay replies, and a restart carries on
+from where it stopped. It changes nothing. When it has finished it posts a
+line and leaves `species-candidates.txt` in the docs folder:
+
+    Marsh Hound    # in 5 files
+    Pikachu    # in 2 files; HAS A SHEET, which would stop being played as a character
+
+Open the file in any editor and delete the lines that are not a species.
+The model errs on the side of listing too much: expect places, titles and
+some individuals among them. Lines marked `HAS A SHEET` deserve a second
+look, because a character who is simply called by their species' name
+would stop being played. You can add lines of your own. Anything after a
+`#` is ignored.
+
+Then run `/notes species apply`. It uses no model:
+
+- Every name left in the file is marked as a species.
+- A note in a world's notes or on a character's sheet that opens with the
+  kind and names no character ("Marsh Hounds hunt in threes.") is moved to
+  that species' sheet, which is created if need be.
+- A note on a species' own sheet that opens with a named character's name
+  is moved to that character.
+- The sheets are backed up first, and each move is listed in
+  `tidy-report.md`.
+
+Applying a list only ever adds species. To take one back, use
+`/notes kind <name> character`; notes already moved stay where they are
+and can be moved back with `/notes move`.
+
 A name can be marked before the bot has a sheet for it. Nothing is played
 under that name, and if the bot later learns something about the whole kind,
 the sheet it files that on is a species from the start.

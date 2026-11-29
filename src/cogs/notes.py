@@ -15,7 +15,7 @@ from discord.ext import commands
 
 import sharing
 from rp import notes
-from rp.collate import Collator
+from rp.collate import SPECIES_FILE, Collator
 from rp.docs import DocsStore, alias_key
 from settings import resolve_path
 
@@ -245,9 +245,31 @@ class Notes(commands.GroupCog, name="notes"):
         notes._log(self.docs, "kind", name=title, kind=kind.value)
         await i.response.send_message(f"-# {reply}"[:1900], ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
-    @app_commands.command(description="List the species on file, and sheets that look like a species.")
-    async def species(self, i: Interaction) -> None:
+    @app_commands.command(description="List the species on file, find more with the model, or apply the reviewed list.")
+    @app_commands.describe(action="Leave empty to list. find: the model reads every sheet and writes a list to review. "
+                                  "apply: mark the species left in that list and sort the notes.")
+    @app_commands.choices(action=[app_commands.Choice(name="find", value="find"),
+                                  app_commands.Choice(name="apply", value="apply")])
+    async def species(self, i: Interaction, action: app_commands.Choice[str] | None = None) -> None:
         if await self._denied(i):
+            return
+        if action is not None:
+            collation = self.bot.get_cog("Collation")
+            if collation is None:
+                await i.response.send_message("-# Note-taking is not running, so I cannot do that now.", ephemeral=True)
+            elif collation.busy_with():
+                await i.response.send_message(
+                    f"-# I am in the middle of another job ({collation.busy_with().lower()}). Try again when it is done.",
+                    ephemeral=True)
+            elif action.value == "find":
+                collation.start_finding_species()
+                await i.response.send_message(
+                    "-# Started. I am reading every world and character sheet for names of species, which can take "
+                    f"an hour. When I finish I post a line, and the list is in `{SPECIES_FILE}` in the docs folder, "
+                    "one per line. Nothing is marked until you run `/notes species apply`.", ephemeral=True)
+            else:
+                await i.response.defer(ephemeral=True, thinking=True)
+                await i.followup.send(f"-# {await collation.apply_species()}"[:1900], ephemeral=True)
             return
         marked, likely = self.docs.species(), notes.likely_species(self.docs)
         lines = [f"**Species ({len(marked)})**: " + (", ".join(marked) or "none marked yet")]
