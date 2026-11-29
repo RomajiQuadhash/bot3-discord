@@ -105,13 +105,49 @@ to find a `gpu_layers` value that is fast and leaves the PC usable.
 
 ## What it is not
 
-- One server per running copy, and one reply at a time.
+- One server per running copy, and one reply at a time. See
+  [One bot, one server](#one-bot-one-server).
 - Not quick on a first reply: reading a new scene can take longer than the
   time budget. Later replies in the same scene are faster.
 - It does not notice edited or deleted messages until asked to re-read the
   descriptions with `/notes rebuild`.
 - Tested on Windows only. `start.bat` and the low-priority setting are the
   only Windows-specific parts, but nothing else has been tried elsewhere.
+
+## One bot, one server
+
+**A running copy of this bot belongs to exactly one Discord server, and
+should not be shared between servers.** Everything it knows is that
+server's: the notes it takes are that setting's characters, worlds and
+history, and it plays from them. Pointed at a second server it would play
+the first server's characters there, and file the second server's roleplay
+in with the first's.
+
+So the bot is built to stay in its one server:
+
+- It serves only the server named in `GUILD_ID`. Messages from any other
+  server are ignored, and its commands are registered in that server alone.
+- It reads only that server's channels, and only the ones you list.
+- In direct messages it answers only people who are members of that server,
+  or only the people listed in `DM_ALLOWED_IDS` if you set that. It asks
+  Discord whether the person is a member; anyone else gets one short
+  refusal and is then ignored.
+- If it is added to another server it does nothing there, and says so in
+  its log.
+
+Two things are yours to do:
+
+- **Keep your bot account private.** In the Discord Developer Portal, under
+  your application's *Bot* page (or *Installation*, on newer layouts), turn
+  off **Public Bot**. Then nobody but you can add your bot to a server.
+- **Do not hand out your docs folder or your `.env`.** The docs folder is
+  your server's notes, and `.env` holds your bot's token.
+
+**Someone who wants this bot for their own server runs their own copy:**
+their own Discord application and token, their own PC, their own docs
+folder. Nothing in this repository is specific to any one setting. The notes
+live outside it and are never committed, so a fresh copy starts knowing
+nothing and learns its own server.
 
 ## Setup
 
