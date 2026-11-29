@@ -74,6 +74,8 @@ different characters: a prefix, suffix or extra word that marks a version ("Robo
 - A species or kind of creature is not a character. Report an individual under their own \
 name, with what kind they are as one of their facts. Use the kind's name for an entry only for \
 what the text says of the whole kind.
+- Never write "this world", "here" or "this process": name the world, the place or the thing, \
+so that the fact still makes sense when read on its own somewhere else.
 - One entry is one character. When the text speaks of two characters together, report each \
 under their own name, never as a pair such as "Ada and Bram".
 - The person who posted a line is not its subject. Report a character only when the text \
@@ -152,11 +154,6 @@ SPECIES_SCHEMA = {
 }
 # The list a person reviews, in the docs folder: one presumed species per line.
 SPECIES_FILE = "species-candidates.txt"
-# What may stand before a kind's name at the start of a note about the kind.
-_KIND_OPENER = (
-    r"(?:(?:the|an?|all|most|many|some|every|each|any|no|wild|male|female|young|adult|baby)\s+){0,2}"
-)
-
 CONTENT_SCHEMA = {
     "type": "object",
     "properties": {"restricted": {"type": "array", "items": {"type": "integer"}}},
@@ -263,6 +260,17 @@ def joint_parts(name: str, single: tuple[str, ...] | list[str] = ()) -> list[str
             return []
     unique = list(dict.fromkeys(pieces))
     return unique if len(unique) > 1 else []
+
+
+def in_world(fact: str, world: str) -> str:
+    """A fact that says which world it holds in, for filing somewhere that is not that world's own notes."""
+    if not world:
+        return fact
+    fact = re.sub(r"\b(?:this|that|the current) world\b", world, fact, flags=re.IGNORECASE)
+    if fold(world) in fold(fact):
+        return fact
+    mark = content.MARK if content.is_marked(fact) else ""
+    return f"{mark}In {world}: {content.plain(fact)}"
 
 
 def split_facts(parts: list[str], facts: list[str]) -> dict[str, list[str]]:
@@ -994,7 +1002,11 @@ class Collator:
                 # person on the server is not a character to keep notes on.
                 continue
             path = self.docs.sheet_path(name)
-            added["characters"] += await self._add_facts(path, name, section, character["facts"], origin)
+            facts = character["facts"]
+            if path.parent.name == "species":
+                # A species is known in many worlds; what is true of it in one must say which.
+                facts = [in_world(fact, world) for fact in facts]
+            added["characters"] += await self._add_facts(path, name, section, facts, origin)
             self._note_world(path, world)
         if data["world"]:
             # Facts from a world's own channels go in that world's file; the
@@ -1429,12 +1441,15 @@ class Collator:
         that either name means the one species from now on. A word that is
         neither species nor character loses its sheet (see retire_word).
         Then notes on a species' own sheet that are about a named character
-        go to that character, and notes elsewhere that are about the kind go
-        to the species' sheet. Every move is listed in the tidy report.
+        go to that character. Notes elsewhere are left where they are: what
+        a note in a world's notes is about cannot be told from its wording,
+        and out of its world it loses what "this world" meant. A species'
+        sheet fills up from the sources, when they are read with the species
+        known.
         """
         from rp.notes import merge_sheets  # here, because that module is built on this one
 
-        counts = {"marked": 0, "merged": 0, "words": 0, "to_characters": 0, "gathered": 0}
+        counts = {"marked": 0, "merged": 0, "words": 0, "to_characters": 0}
         for word in review.words:
             self.retire_word(word)
             counts["words"] += 1
@@ -1457,7 +1472,6 @@ class Collator:
         counts["marked"] = sum(1 for k in kinds if alias_key(k) not in before)
         for kind in kinds:
             counts["to_characters"] += self.move_individuals_off(kind)
-        counts["gathered"] = self.gather_species_notes()
         return counts
 
     def retire_person(self, name: str) -> int:
@@ -1523,67 +1537,6 @@ class Collator:
         path.rename(aside / path.name)
         self._report(f"- Set aside the sheet **{title}**")
         return len(moved)
-
-    def gather_species_notes(self) -> int:
-        """Move what the notes say of a species as a kind onto the species' own sheet. Uses no model.
-
-        A note is taken from a world's notes or a character's sheet when it
-        opens with the kind ("Marsh Hounds hunt in threes.", "A Marsh Hound
-        cannot cross salt water.") and names no character. A note about one
-        of that kind who has a name stays where it is.
-        """
-        kinds = self.docs.species()
-        if not kinds:
-            return 0
-        root = self.docs.root
-        species = {alias_key(kind) for kind in kinds}
-        characters = [n for n in self.docs.character_names() if alias_key(n) not in species]
-        also = self.other_names()
-        # Any name the species goes by. Longest first, so "Marsh Hound" is tried before "Hound".
-        called = self.docs.kind_names()
-        openers = [
-            (called[name], re.compile(
-                "^" + _KIND_OPENER + r"\s+".join(re.escape(w) for w in name.split()) + r"(?:e?s)?(?:['\u2019]s?)?(?![\w-])",
-                re.IGNORECASE,
-            ))
-            for name in sorted(called, key=len, reverse=True)
-        ]
-        gathered = 0
-        reported = False
-        for path in self._note_files():
-            title, sections = parse_sheet(path.read_text(encoding="utf-8"))
-            if path.parent.name == "species":
-                continue
-            in_characters = path.parent.name == "characters"
-            world = "" if in_characters or path.name == "world.md" else title
-            moved: dict[str, list[str]] = {}
-            for section in (CANON_NOTES, OBSERVED):
-                keep = []
-                for note in _bullets(sections.get(section, "")):
-                    plain = content.plain(note)
-                    match = next(((kind, m) for kind, opener in openers if (m := opener.match(plain))), None)
-                    # Whoever else the note names, with the kind's own words set aside:
-                    # a character called "Marsh Hound Moss" must not be found in every note.
-                    rest = plain[match[1].end():] if match else ""
-                    if not match or find_characters(characters, rest, also):
-                        keep.append(note)
-                        continue
-                    kind = match[0]
-                    target = root / "species" / f"{slugify(kind)}.md"
-                    if not reported:
-                        self._report(f"\n## Species notes gathered {time.strftime('%Y-%m-%d %H:%M')}\n")
-                        reported = True
-                    self._move_note(note, section, title, target, kind, "it is about the kind as a whole")
-                    if world:
-                        self._note_world(target, world)
-                    moved.setdefault(target.relative_to(root).as_posix(), []).append(note)
-                    gathered += 1
-                if section in sections:
-                    sections[section] = "\n".join(f"- {n}" for n in keep)
-            if moved:
-                path.write_text(render_sheet(title, sections), encoding="utf-8")
-                self._follow_origin(path.relative_to(root).as_posix(), moved)
-        return gathered
 
     def move_individuals_off(self, kind: str) -> int:
         """Move notes on a species' sheet that are about one named character to that character. Uses no model.

@@ -322,36 +322,40 @@ def test_the_reviewed_list_is_read_without_its_remarks(docs, collator_cfg):
     assert collator.read_species_candidates() == ["Marsh Hound", "Salt Wyrm"]
 
 
-def test_applying_the_list_marks_the_species_and_gathers_what_is_said_of_each_kind(docs, sheet, collator_cfg):
+def test_applying_the_list_marks_the_species_and_leaves_the_notes_where_they_are(docs, sheet, collator_cfg):
     async def go():
         bestiary(sheet, docs)
-        log = docs.root / "state" / "provenance.jsonl"
-        log.write_text(json.dumps({"file": "worlds/saltmere.md", "section": CANON_NOTES,
-                                   "fact": "Marsh Hounds hunt in threes.", "source": "bestiary"}) + "\n", encoding="utf-8")
         (docs.root / SPECIES_FILE).write_text("Marsh Hound  # in 3 files\nSalt Wyrm\n", encoding="utf-8")
+        before = {p: p.read_text(encoding="utf-8") for p in [*(docs.root / "worlds").glob("*.md"), *(docs.root / "characters").glob("*.md")]}
         collator = Collator(docs, None, collator_cfg)
         summary = await job_cog(docs, collator).apply_species()
-        assert "2 newly marked" in summary and "Moved 3 notes about a kind" in summary
-        assert docs.species() == ["Marsh Hound", "Salt Wyrm"]
-
-        def notes_of(folder, name):
-            return parse_sheet((docs.root / folder / f"{name}.md").read_text(encoding="utf-8"))[1]
-
-        hound, wyrm = notes_of("species", "marsh-hound"), notes_of("species", "salt-wyrm")
-        assert hound[CANON_NOTES].splitlines() == ["- Marsh Hounds hunt in threes.", "- Most Marsh Hounds cannot cross salt water."]
-        assert wyrm[CANON_NOTES] == "- A Salt Wyrm sleeps for a decade at a time."
-        assert hound[WORLDS] == "- Saltmere" and wyrm[WORLDS] == "- Saltmere"
-        # What names a character, or is about the place, stays where it was.
-        assert notes_of("worlds", "saltmere")[CANON_NOTES].splitlines() == ["- Saltmere has one ferry.", "- Marsh Hounds fear Wren's lamp."]
-        assert notes_of("characters", "wren")[CANON_NOTES] == "- Wren keeps the Gull Rock lighthouse."
-        assert notes_of("characters", "moss")[CANON_NOTES] == "- Moss is a Marsh Hound who guards the ferry."
-        entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-        assert any(e["file"] == "species/marsh-hound.md" and e["source"] == "bestiary" for e in entries)
+        assert "2 newly marked" in summary and "No other note was moved" in summary
+        assert docs.species() == ["Marsh Hound", "Salt Wyrm"] and docs.species_names() == []
+        # A note that opens with a species' name may be about a god or a person of that name: it stays put.
+        assert before == {p: p.read_text(encoding="utf-8") for p in before}
         assert list((docs.root / "_superseded").glob("*-before-rules/worlds/saltmere.md"))
-        # Doing it again finds nothing more to do.
         again = await job_cog(docs, collator).apply_species()
-        assert "0 newly marked" in again and "Moved 0 notes about a kind" in again
+        assert "0 newly marked" in again
     run(go())
+
+
+def test_a_fact_filed_under_a_species_says_which_world_it_holds_in(docs, sheet, collator_cfg):
+    from rp.collate import in_world
+    assert in_world("Robots on this world need exact instructions.", "World +2") == "Robots on World +2 need exact instructions."
+    assert in_world("Marsh Hounds hunt in threes.", "Saltmere") == "In Saltmere: Marsh Hounds hunt in threes."
+    assert in_world("Marsh Hounds of Saltmere hunt in threes.", "Saltmere") == "Marsh Hounds of Saltmere hunt in threes."
+    assert in_world("Marsh Hounds hunt in threes.", "") == "Marsh Hounds hunt in threes."
+    hounds(sheet, docs)
+
+    class Reporting(Collator):
+        async def extract(self, messages, kind, rule=Rule()):
+            return {"characters": [{"name": HOUND, "facts": ["Marsh Hounds on this world are tame."]},
+                                   {"name": "Moss", "facts": ["Moss sleeps by the ferry."]}], "world": []}, False
+
+    batch = [SourceMessage(1, "bestiary", "Dana", "Marsh Hounds on this world are tame. Moss sleeps by the ferry.", False, "Northmere")]
+    run(Reporting(docs, None, collator_cfg).ingest(batch, "canon"))
+    assert "- Marsh Hounds on Northmere are tame." in docs.species_sheet(HOUND)
+    assert "- Moss sleeps by the ferry." in docs.character_sheet("Moss"), "a character's own notes are left as they are"
 
 
 def test_the_command_starts_the_pass_or_applies_the_list(docs, sheet, collator_cfg):
@@ -409,9 +413,8 @@ def test_another_name_for_a_species_is_folded_into_it(docs, sheet, collator_cfg)
         assert docs.kind_names() == {"Marsh Hound": "Marsh Hound", "Salt Wyrm": "Salt Wyrm",
                                      "Mire Dog": "Marsh Hound", "Brine Serpent": "Salt Wyrm"}
         hound = parse_sheet(docs.species_sheet("Marsh Hound"))[1][CANON_NOTES]
-        # The other name's own sheet, and notes that open with the other name, are all on the one sheet now.
-        assert "- Mire Dogs are grey and long-legged." in hound and "- Mire Dogs fear fire." in hound
-        assert "Brine Serpents sink boats." in docs.species_sheet("Salt Wyrm")
+        # What was on the other name's own sheet is on the one sheet now.
+        assert "- Mire Dogs are grey and long-legged." in hound
         # From now on either name is filed, and recognised, as the one species.
         assert collator._resolve_name("Mire Dog") == "Marsh Hound" and collator._resolve_name("brine serpent") == "Salt Wyrm"
         rp, model = make_roleplay(docs)

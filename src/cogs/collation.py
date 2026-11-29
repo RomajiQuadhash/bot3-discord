@@ -740,9 +740,8 @@ class Collation(commands.Cog):
                 f" {counts['words']} words were marked as neither species nor character." if counts["words"] else "")
             summary = (
                 f"Applied the list of {len(review.species)} species: {counts['marked']} newly marked.{extra} Moved "
-                f"{counts['gathered']} notes about a kind onto that species' sheet, and {counts['to_characters']} "
-                "notes about a named character off a species' sheet onto their own. Every move is listed in "
-                "tidy-report.md, and the sheets were backed up first."
+                f"{counts['to_characters']} notes about a named character off a species' sheet onto their own; "
+                "they are listed in tidy-report.md, and the sheets were backed up first. No other note was moved."
             )
             self.logger.info(summary)
             return summary

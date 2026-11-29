@@ -414,17 +414,22 @@ A name that turns out to be a character needs nothing: delete its line.
 Then run `/notes species apply`. It uses no model:
 
 - Every name left in the file is marked as a species.
-- A note in a world's notes or on a character's sheet that opens with the
-  kind and names no character ("Marsh Hounds hunt in threes.") is moved to
-  that species' sheet, which is created if need be.
 - A note on a species' own sheet that opens with a named character's name
   is moved to that character.
 - The sheets are backed up first, and each move is listed in
   `tidy-report.md`.
 
+Notes already in a world's notes or on a character's sheet are left where
+they are, even when they mention a species. What such a note is really
+about cannot be told from its wording: a god, a person and a kind of
+creature can share a name. A species' sheet fills from the sources instead.
+Once the species are marked, the model is told which names are kinds
+whenever it reads messages that use them, so `/notes rebuild` re-reads the
+descriptions with that knowledge and files what is said of a kind under
+it. A note filed under a species says which world it holds in.
+
 Applying a list only ever adds species. To take one back, use
-`/notes kind <name> character`; notes already moved stay where they are
-and can be moved back with `/notes move`.
+`/notes kind <name> character`.
 
 A name can be marked before the bot has a sheet for it. Nothing is played
 under that name, and if the bot later learns something about the whole kind,
