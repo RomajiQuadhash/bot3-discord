@@ -247,10 +247,14 @@ class Bot(commands.Bot):
         )
         self.logger.info(f"Loading {model.name} ...")
         self._llama_server = LlamaServer(server_config)
+        if self.folding:
+            await self.folding.busy()  # loading and the speed check want the processor
         seconds = await self._llama_server.start()
         self.logger.info(f"Model ready in {seconds:.0f}s")
         self.llm = LlamaCppBackend(server_config.base_url, model=model.stem)
         await self._warm_up()
+        if self.folding:
+            self.folding.idle()  # nothing may ask for the model for hours
 
     async def _warm_up(self) -> None:
         """Generate a few tokens so the first real reply is budgeted from a measured speed.
