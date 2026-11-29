@@ -113,6 +113,26 @@ A rebuild keeps roleplay notes, your own notes and anything removed with
 `/notes remove`. It overwrites hand edits made *inside* the two canon
 sections, because those are regenerated from the channels.
 
+### Checking everything again: the full rebuild
+
+`/notes rebuild everything: True` reads the roleplay channels again too, not
+only the descriptions. Use it when what counts as roleplay has changed (a
+channel excluded, a rule added, species marked) or when notes have been
+moved about and you want them checked against the server.
+
+- Each roleplay channel is read from the earliest message notes were ever
+  taken from. A channel never read before gets the usual recent stretch.
+- Everything the bot gathered is replaced: descriptions, canon notes and
+  notes seen in roleplay, on characters, species and worlds alike. Notes
+  from a channel that is no longer read are gone afterwards.
+- Kept as they are: your own notes, and the list of notes you removed, which
+  are not filed again.
+- It takes many hours. The new notes are built aside and swapped in at the
+  end, so replies meanwhile use the old notes, whole. Routine reads wait
+  until it is done. A restart carries on from the last finished batch.
+- It posts in the status channel when it starts, after a restart, and when
+  it has finished. `/status` shows how far it has got.
+
 ### A new version of the code, or a different model
 
 Both need a restart and are covered in [DEVELOPMENT.md](DEVELOPMENT.md).
@@ -162,6 +182,18 @@ later read, so a misspelt name is easy to spot and fix.
 
 No restart is needed. After its next routine read the bot re-reads just the
 channels whose rule changed and refiles their notes.
+
+A rule can also say that a name means one individual in that place:
+
+```toml
+["World +1"]
+names = { Ditto = "God Ditto" }
+```
+
+In that channel group "Ditto" is then filed under the character "God
+Ditto", though elsewhere Ditto is a species. The model is told so when it
+reads there. Signs count in a group's name: "World +1" and "World -1" are
+different.
 
 ## Restricted notes
 

@@ -12,7 +12,7 @@ import logging
 import re
 import tomllib
 import unicodedata
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -42,6 +42,12 @@ TEMPLATE = '''\
 #       Anything else the bot should know when reading this channel. It is
 #       shown to the model with every batch from the channel.
 #
+#   names = { Marrow = "Old Marrow" }
+#       A name that means something particular here. In this channel (or, on
+#       a channel group, in this whole world) "Marrow" is one individual,
+#       filed under "Old Marrow", whatever the name means elsewhere: a kind
+#       of creature, say, or a different character.
+#
 #   skip = true
 #       Do not learn from this channel at all.
 #
@@ -68,6 +74,9 @@ def normalise(name: str) -> str:
     """
     plain = unicodedata.normalize("NFKD", name or "")
     plain = "".join(ch for ch in plain if not unicodedata.combining(ch)).lower()
+    # A sign in front of a number is part of the name: "World +1" is not "World -1".
+    plain = re.sub(r"\+(?=\d)", " plus ", plain)
+    plain = re.sub(r"(?<![a-z0-9])-(?=\d)", " minus ", plain)
     return "-".join(re.findall(r"[a-z0-9]+", plain))
 
 
@@ -79,6 +88,8 @@ class Rule:
     note: str = ""
     skip: bool = False
     restricted: bool = False
+    # {a name as written here: the name it is filed under}
+    names: dict = field(default_factory=dict)
 
     def __bool__(self) -> bool:
         return self != Rule()

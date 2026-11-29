@@ -321,16 +321,21 @@ class Notes(commands.GroupCog, name="notes"):
             await i.response.send_message("-# The list is attached.", file=file, ephemeral=True)
 
     @app_commands.command(description="Re-read the description channels from scratch, e.g. after editing them.")
-    async def rebuild(self, i: Interaction) -> None:
+    @app_commands.describe(everything="Also read the roleplay channels again and rebuild the notes taken from them. Takes many hours.")
+    async def rebuild(self, i: Interaction, everything: bool = False) -> None:
         if await self._denied(i):
             return
         queue_path = self.docs.root / "state" / "after-scan.json"
         queue = json.loads(queue_path.read_text(encoding="utf-8")) if queue_path.exists() else {}
-        queue["rebuild_canon"] = True
+        queue["rebuild_everything" if everything else "rebuild_canon"] = True
         queue_path.write_text(json.dumps(queue), encoding="utf-8")
         await i.response.send_message(
-            "-# Queued. The bot rebuilds its notes from the description channels after its next "
-            "routine read, and posts a line here when it has finished.", ephemeral=True)
+            ("-# Queued. After its next routine read the bot rebuilds all of its notes, from the description "
+             "channels and from the roleplay, under the rules as they are now. That takes many hours; it says in "
+             "the status channel when it starts and when it has finished."
+             if everything else
+             "-# Queued. The bot rebuilds its notes from the description channels after its next "
+             "routine read, and posts a line here when it has finished."), ephemeral=True)
 
 
 async def setup(bot: commands.Bot) -> None:

@@ -361,8 +361,11 @@ def render_sheet(title: str, sections: dict[str, str]) -> str:
     return "\n\n".join(parts) + "\n"
 
 
-def merge_rebuilt(live: dict[str, str], rebuilt: dict[str, str]) -> dict[str, str]:
+def merge_rebuilt(live: dict[str, str], rebuilt: dict[str, str], observed: bool = False) -> dict[str, str]:
     """A live sheet's sections with its canon replaced by a rebuild's.
+
+    With `observed`, for a rebuild that read the roleplay again as well, the
+    notes seen in roleplay are replaced too.
 
     Only what comes from the description channels is replaced: the
     description and the canon notes. Roleplay notes, the owner's notes and
@@ -375,15 +378,16 @@ def merge_rebuilt(live: dict[str, str], rebuilt: dict[str, str]) -> dict[str, st
     been held back entirely stays held back.
     """
     sections = dict(live)
-    for section in (CANON_TEXT, RESTRICTED_TEXT, CANON_NOTES):
+    for section in (CANON_TEXT, RESTRICTED_TEXT, CANON_NOTES, *((OBSERVED,) if observed else ())):
         sections.pop(section, None)
         if rebuilt.get(section):
             sections[section] = rebuilt[section]
-    was_marked = {content.plain(n) for n in _bullets(live.get(CANON_NOTES, "")) if content.is_marked(n)}
-    if was_marked and sections.get(CANON_NOTES):
-        sections[CANON_NOTES] = "\n".join(
-            f"- {content.mark(n) if content.plain(n) in was_marked else n}" for n in _bullets(sections[CANON_NOTES])
-        )
+    for section in (CANON_NOTES, *((OBSERVED,) if observed else ())):
+        was_marked = {content.plain(n) for n in _bullets(live.get(section, "")) if content.is_marked(n)}
+        if was_marked and sections.get(section):
+            sections[section] = "\n".join(
+                f"- {content.mark(n) if content.plain(n) in was_marked else n}" for n in _bullets(sections[section])
+            )
     if live.get(RESTRICTED_TEXT) and not live.get(CANON_TEXT) and sections.get(CANON_TEXT):
         sections[RESTRICTED_TEXT] = (sections.get(RESTRICTED_TEXT, "") + "\n\n" + sections.pop(CANON_TEXT)).strip()
     if rebuilt.get(WORLDS) and not sections.get(WORLDS):
@@ -539,6 +543,13 @@ def transcript(
         )
     if rule.only == "world":
         lines.append("(This text is lore about the setting. Report world facts only, and no characters.)")
+    if rule.names:
+        lines.append(
+            "(" + " ".join(
+                f'Here "{old}" is one individual, a character, to be reported under the name "{new}".'
+                for old, new in rule.names.items()
+            ) + ")"
+        )
     if rule.note:
         lines.append(f"(Note from the server owner: {rule.note})")
     for msg in messages:
@@ -593,7 +604,9 @@ class Collator:
         # Species the owner has marked, where this text names them: said outright,
         # so that one of a kind is not reported as though the kind were its name.
         text = " ".join([messages[0].source, *(m.text for m in messages)])
-        kinds = [k for k in self.docs.kind_names() if names_kind(k, text)][:8]
+        # Not the names this channel's rule says are an individual here.
+        here = {alias_key(old) for old in rule.names}
+        kinds = [k for k in self.docs.kind_names() if alias_key(k) not in here and names_kind(k, text)][:8]
         words = [w for w in self.docs.words() if mention_position(w, text) >= 0][:8]
         posted = " ".join([text, *(m.author for m in messages)])
         people = [p for p in self.docs.confirmed_people() if mention_position(p, posted) >= 0][:8]
@@ -904,6 +917,18 @@ class Collator:
             named.append({"name": name, "facts": [str(f) for f in character["facts"]]})
 
         world_facts = list(data["world"])
+        if rule.names:
+            # A name that means one individual in this place is filed under that individual's name.
+            def renamed(text: str) -> str:
+                for n, (old, new) in enumerate(sorted(rule.names.items(), key=lambda pair: -len(pair[0]))):
+                    held = f"\x00{n}\x00"  # the new name may contain the old one
+                    text = re.sub(re.escape(new), held, text, flags=re.IGNORECASE)
+                    text = re.sub(rf"(?<![\w-]){re.escape(old)}(?![\w-])", held, text, flags=re.IGNORECASE)
+                    text = text.replace(held, new)
+                return text
+
+            named = [{"name": renamed(c["name"]), "facts": [renamed(f) for f in c["facts"]]} for c in named]
+            world_facts = [renamed(f) for f in world_facts]
         prefix = rule.character_prefix
         if prefix:
             # Everyone named in this channel is the versioned character: those the

@@ -202,14 +202,18 @@ class Collation(commands.Cog):
         return rule
 
     async def _new_messages(
-        self, source, kind: str, from_start: bool = False
+        self, source, kind: str, from_start: bool = False, since: int | None = None
     ) -> tuple[list[SourceMessage], int | None]:
         """Usable messages since the checkpoint, and the newest message ID seen at all.
 
-        `from_start` ignores the checkpoint, to read a source over again.
+        `from_start` ignores the checkpoint, to read a source over again. With
+        `since`, that reading starts at the message with that ID and not at
+        the very beginning.
         """
         last_seen = None if from_start else self.collator.checkpoint().get(str(source.id))
         after = discord.Object(id=last_seen) if last_seen else None
+        if from_start and since:
+            after = discord.Object(id=since - 1)
         # On the very first read of a roleplay channel, take only the recent tail.
         limit = self.cfg.first_run_lore_messages if (kind == "lore" and not after) else None
         messages: list[SourceMessage] = []
@@ -491,7 +495,31 @@ class Collation(commands.Cog):
             return summary
 
     # --- rebuilding the canon layer -------------------------------------------
-    async def rebuild_canon(self) -> str:
+    def _first_read(self) -> dict[str, int]:
+        """For each roleplay source, by name, the earliest message notes were ever taken from."""
+        log = self.docs.root / "state" / "provenance.jsonl"
+        first: dict[str, int] = {}
+        if log.exists():
+            for line in log.read_text(encoding="utf-8").splitlines():
+                entry = json.loads(line) if line.strip() else {}
+                if entry.get("kind") == "lore" and entry.get("first"):
+                    name = entry.get("source", "")
+                    first[name] = min(first.get(name, entry["first"]), entry["first"])
+        return first
+
+    async def rebuild_everything(self) -> str:
+        """Read the descriptions and the roleplay again, and replace the bot's own notes with what that gives.
+
+        The same as rebuild_canon, with the notes seen in roleplay rebuilt as
+        well. Each roleplay channel is read again from the earliest message
+        notes were ever taken from, under today's rules for what counts as
+        roleplay: channels since excluded are not read, and out-of-character
+        talk and scene markers are handled as they are now. The owner's own
+        notes, and notes a person removed, are kept as they are.
+        """
+        return await self.rebuild_canon(everything=True)
+
+    async def rebuild_canon(self, everything: bool = False) -> str:
         """Throw away everything taken from the description channels and read them again.
 
         Canon text and canon notes come only from those channels, so they can
@@ -505,21 +533,40 @@ class Collation(commands.Cog):
         made by hand in the meantime) is left as it is.
         """
         async with self._running:
-            self._begin("Rebuilding its notes from the description channels")
+            self._begin(
+                "Rebuilding all of its notes from the descriptions and the roleplay" if everything
+                else "Rebuilding its notes from the description channels"
+            )
             self._backup_sheets()
-            self.collator._report(f"\n## Canon rebuilt {time.strftime('%Y-%m-%d %H:%M')}\n")
+            self.collator._report(
+                f"\n## {'Everything' if everything else 'Canon'} rebuilt {time.strftime('%Y-%m-%d %H:%M')}\n"
+            )
             root = self.docs.root
             staging = root / "state" / "rebuild"
             # A rebuild takes an hour or more. If the bot stopped part-way, the
             # side folder and its record of finished sources are still there,
             # and the work carries on from them instead of starting over.
             record_path = staging / "done.json"
-            if record_path.exists():
-                record = json.loads(record_path.read_text(encoding="utf-8"))
+            record = json.loads(record_path.read_text(encoding="utf-8")) if record_path.exists() else None
+            if record is not None and bool(record.get("everything")) != everything:
+                record = None  # a rebuild of the other kind was left half done: start this one clean
+            if record is not None:
                 self.logger.info(
-                    f"Resuming a canon rebuild: {len(record['sources'])} channels or threads already done"
+                    f"Resuming a rebuild: {len(record['sources'])} channels or threads already done"
                 )
+                if everything:
+                    await self._notice(
+                        "Carrying on with the full rebuild of my notes after a restart: "
+                        f"{record['read']} messages re-read so far."
+                    )
             else:
+                if everything:
+                    await self._notice(
+                        "Starting a full rebuild of my notes. I am reading every description channel and every "
+                        "roleplay channel again, to check what I have on file against the server. This takes "
+                        "many hours. I still answer in the meantime, a little slower, from the notes as they "
+                        "were; the checked notes replace them all at once when I finish, and I will say so here."
+                    )
                 if staging.exists():
                     shutil.rmtree(staging)
                 for folder in ("characters", "species", "worlds"):
@@ -534,8 +581,10 @@ class Collation(commands.Cog):
                     sections.pop(CANON_TEXT, None)
                     sections.pop(RESTRICTED_TEXT, None)
                     sections.pop(CANON_NOTES, None)
+                    if everything:
+                        sections.pop(OBSERVED, None)
                     path.write_text(render_sheet(title, sections), encoding="utf-8")
-                record = {"sources": [], "partial": {}, "read": 0, "notes": 0}
+                record = {"sources": [], "partial": {}, "read": 0, "notes": 0, "everything": everything}
                 self._save_record(record_path, record)
             staged = Collator(DocsStore(staging), self.bot.llm, self.cfg)
             staged.log_root = root  # the report and the source log stay in the real folder
@@ -545,13 +594,22 @@ class Collation(commands.Cog):
             # How far into a half-finished channel the last run got: the ID of
             # the last message whose batch was completed.
             partial = record.setdefault("partial", {})
-            for channel_id in self._sources()["canon"]:
+            first_read = self._first_read() if everything else {}
+            wanted = [
+                (kind, channel_id) for kind in (("canon", "lore") if everything else ("canon",))
+                for channel_id in self._sources()[kind]
+            ]
+            for kind, channel_id in wanted:
                 for source in await self._expand(channel_id):
                     rule = self._rule_for(rules, source)
                     if rule.skip or source.id in record["sources"]:
                         continue
                     try:
-                        messages, newest = await self._new_messages(source, "canon", from_start=True)
+                        # Roleplay is read again from where notes were first taken; a
+                        # channel never read before gets the usual recent stretch.
+                        messages, newest = await self._new_messages(
+                            source, kind, from_start=True, since=first_read.get(source.name) if kind == "lore" else None
+                        )
                     except discord.HTTPException as exc:
                         self.logger.warning(f"Cannot re-read a source: {exc}")
                         continue
@@ -559,7 +617,7 @@ class Collation(commands.Cog):
                     messages = [m for m in messages if m.id > already]
                     for chunk in chunk_messages(messages, self.cfg.chunk_chars):
                         added = await self._politely(
-                            lambda chunk=chunk, rule=rule: staged.ingest(chunk, "canon", rule)
+                            lambda chunk=chunk, rule=rule, kind=kind: staged.ingest(chunk, kind, rule)
                         )
                         read += len(chunk)
                         notes += added["characters"] + added["world"]
@@ -567,7 +625,7 @@ class Collation(commands.Cog):
                         partial[str(source.id)] = chunk[-1].id
                         record["read"], record["notes"] = read, notes
                         self._save_record(record_path, record)
-                        self.logger.info(f"Canon rebuild: {read} messages re-read, {notes} notes so far")
+                        self.logger.info(f"Rebuild: {read} messages re-read, {notes} notes so far")
                         self._job_detail = f"{read} messages re-read, {notes} notes so far."
                     # Everything up to here has now been read, so a later routine
                     # read must not take the same messages again.
@@ -599,7 +657,7 @@ class Collation(commands.Cog):
                     parse_sheet(live_files[relative].read_text(encoding="utf-8")) if relative in live_files else ("", {})
                 )
                 if relative in live_files:
-                    sections = merge_rebuilt(live, rebuilt)
+                    sections = merge_rebuilt(live, rebuilt, observed=everything)
                 else:
                     # A sheet the rebuild created: take it whole.
                     sections = dict(rebuilt)
@@ -618,9 +676,15 @@ class Collation(commands.Cog):
                     path.rename(aside / path.name)
                     self.collator._report(f"- Set aside the empty sheet **{title}**")
                     emptied += 1
+            if everything:
+                # Every source has just been read under the rules as they stand.
+                applied_path = root / "state" / "rules-applied.json"
+                applied_path.write_text(json.dumps({n: r.fingerprint() for n, r in rules.items()}), encoding="utf-8")
             summary = (
-                f"Rebuilt the canon layer: re-read {read} messages from the description channels, "
-                f"took {notes} notes, and set aside {emptied} sheets that were left empty."
+                (f"Rebuilt all of my notes: re-read {read} messages from the description and roleplay channels, "
+                 if everything else
+                 f"Rebuilt the canon layer: re-read {read} messages from the description channels, ")
+                + f"took {notes} notes, and set aside {emptied} sheets that were left empty."
             )
             self.logger.info(summary)
             return summary
@@ -643,6 +707,15 @@ class Collation(commands.Cog):
         if not queue_path.exists():
             return
         queue = json.loads(queue_path.read_text(encoding="utf-8"))
+        if queue.get("rebuild_everything"):
+            summary = await self.rebuild_everything()
+            await self._notice(
+                f"Finished the full rebuild. My notes are now the checked ones. {summary} "
+                "What changed is in tidy-report.md, and the notes as they were are backed up."
+            )
+            queue.pop("rebuild_everything")
+            queue.pop("rebuild_canon", None)  # it has just been done as part of this
+            queue_path.write_text(json.dumps(queue), encoding="utf-8")
         if queue.get("rebuild_canon"):
             summary = await self.rebuild_canon()
             await self._notice(f"Finished re-reading the descriptions with the corrected rules. {summary}")

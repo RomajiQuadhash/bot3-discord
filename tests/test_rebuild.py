@@ -1,0 +1,162 @@
+"""Reading everything again: the full rebuild, and a name that means one individual in one place."""
+import asyncio
+import json
+import logging
+from types import SimpleNamespace
+
+import cogs.collation as collation_cog
+from conftest import run
+from rp.collate import CANON_NOTES, OBSERVED, OWNER_NOTES, Collator, SourceMessage, merge_rebuilt, parse_sheet, transcript
+from rp.content import MARK
+from rp.rules import ChannelRules, Rule, normalise
+
+
+# --- channel rules ---------------------------------------------------------------------------
+def test_a_sign_in_front_of_a_number_is_part_of_a_channel_groups_name():
+    assert normalise("World +1") != normalise("World -1") != normalise("World 1")
+    assert normalise("#Side Stories") == normalise("side_stories") == normalise("side-stories") == "side-stories"
+    assert normalise("side-stories-2") == "side-stories-2"
+
+
+def test_a_rule_can_say_a_name_means_one_individual_here(tmp_path):
+    (tmp_path / "channel-rules.toml").write_text('["World +1"]\nnames = { Ditto = "God Ditto" }\n', encoding="utf-8")
+    rules = ChannelRules(tmp_path).load()
+    assert ChannelRules.lookup(rules, "temple", "", "World +1").names == {"Ditto": "God Ditto"}
+    assert not ChannelRules.lookup(rules, "temple", "", "World -1")
+
+
+class Extracting(Collator):
+    async def extract(self, messages, kind, rule=Rule()):
+        return self.answer, False
+
+
+def test_a_name_shared_with_a_species_is_filed_under_the_individual_in_that_world(docs, collator_cfg):
+    docs.set_species("Ditto", True)
+    rule = Rule(names={"Ditto": "God Ditto"})
+    collator = Extracting(docs, None, collator_cfg)
+    collator.answer = {"characters": [{"name": "Ditto", "facts": ["Ditto reshaped every living thing.", "God Ditto sleeps under the temple."]}],
+                       "world": ["The temple was raised to Ditto."]}
+    batch = [SourceMessage(1, "temple", "Dana", "Ditto reshaped every living thing. God Ditto sleeps under the temple.", False, "World +1")]
+    run(collator.ingest(batch, "canon", rule))
+    god = parse_sheet(docs.character_sheet("God Ditto"))[1][CANON_NOTES].splitlines()
+    assert god == ["- God Ditto reshaped every living thing.", "- God Ditto sleeps under the temple."]
+    assert docs.species_sheet("Ditto").strip() == "# Ditto", "nothing was filed as true of the whole kind"
+    assert "The temple was raised to God Ditto." in (docs.root / "worlds" / "world-plus-1.md").read_text(encoding="utf-8")
+    # Elsewhere the same report is about the kind, as before.
+    run(collator.ingest([SourceMessage(2, "meadow", "Dana", "Ditto reshaped every living thing.", False, "World 0")], "canon"))
+    assert "reshaped every living thing" in docs.species_sheet("Ditto")
+
+
+def test_the_model_is_told_the_name_is_an_individual_here_and_not_a_kind(docs, collator_cfg):
+    docs.set_species("Ditto", True)
+    docs.set_species("Marsh Hound", True)
+    seen = {}
+
+    class Listening(Collator):
+        async def _ask(self, instructions, content, schema):
+            seen["text"] = content
+            return {"characters": [], "world": []}, False
+
+    collator_cfg.chunk_chars = 4000
+    batch = [SourceMessage(1, "temple", "Dana", "Ditto keeps a Marsh Hound.", False, "World +1")]
+    run(Listening(docs, None, collator_cfg).extract(batch, "canon", Rule(names={"Ditto": "God Ditto"})))
+    assert 'Here "Ditto" is one individual, a character, to be reported under the name "God Ditto".' in seen["text"]
+    assert "not characters: Marsh Hound." in seen["text"]
+    assert "Ditto" not in transcript(batch, 4000, Rule())[: len("(from: temple, in the world: World +1)")]
+
+
+# --- putting a rebuild into the live notes ---------------------------------------------------------
+def test_a_full_rebuild_replaces_what_was_seen_in_roleplay_and_keeps_the_owners_notes():
+    live = {OWNER_NOTES: "- Mine.", CANON_NOTES: "- Old canon.", OBSERVED: f"- Seen once.\n- {MARK}Seen and restricted.\n- From an art channel."}
+    rebuilt = {CANON_NOTES: "- New canon.", OBSERVED: "- Seen once.\n- Seen and restricted.\n- Seen on the second reading."}
+    merged = merge_rebuilt(live, rebuilt, observed=True)
+    assert merged[OWNER_NOTES] == "- Mine." and merged[CANON_NOTES] == "- New canon."
+    assert merged[OBSERVED].splitlines() == ["- Seen once.", f"- {MARK}Seen and restricted.", "- Seen on the second reading."]
+    assert merge_rebuilt(live, rebuilt)[OBSERVED] == live[OBSERVED], "a rebuild of the descriptions alone leaves roleplay notes be"
+    assert OBSERVED not in merge_rebuilt(live, {CANON_NOTES: "- New canon."}, observed=True)
+
+
+# --- the job itself, on stand-ins -------------------------------------------------------------------
+class Reading(Collator):
+    """Takes one note per message: whatever the message says."""
+
+    async def extract(self, messages, kind, rule=Rule()):
+        return {"characters": [{"name": "Wren", "facts": [m.text for m in messages]}], "world": []}, False
+
+
+def rebuild_cog(docs, cfg, canon, lore, since_seen):
+    cog = collation_cog.Collation.__new__(collation_cog.Collation)
+    cog.docs, cog.cfg, cog.logger = docs, cfg, logging.getLogger("test")
+    cog.collator = Reading(docs, None, cfg)
+    cog.bot = SimpleNamespace(llm=None)
+    cog._running = asyncio.Lock()
+    cog._job, cog._job_detail, cog._job_since = "", "", 0.0
+    cog.said = []
+    cog.rules = SimpleNamespace(load=lambda: {"harbour": Rule(note="Read with care.")})
+    sources = {1: SimpleNamespace(id=1, name="descriptions"), 2: SimpleNamespace(id=2, name="harbour")}
+    texts = {1: canon, 2: lore}
+
+    async def politely(make_work):
+        return await make_work()
+
+    async def notice(text):
+        cog.said.append(text)
+
+    async def expand(channel_id):
+        return [sources[channel_id]]
+
+    async def new_messages(source, kind, from_start=False, since=None):
+        since_seen[source.name] = since
+        return [SourceMessage(100 + n, source.name, "Dana", text, False, "Saltmere") for n, text in enumerate(texts[source.id])], 199
+
+    cog._politely, cog._notice, cog._expand, cog._new_messages = politely, notice, expand, new_messages
+    cog._sources = lambda: {"canon": [1], "lore": [2]}
+    cog._rule_for = lambda rules, source: Rule()
+    return cog
+
+
+def test_a_full_rebuild_reads_the_roleplay_again_and_says_so(docs, sheet, collator_cfg, monkeypatch):
+    async def go():
+        monkeypatch.setattr(collation_cog, "Collator", Reading)
+        collator_cfg.chunk_chars = 4000
+        sheet("Wren", **{
+            OWNER_NOTES: "- Wren is left-handed.",
+            CANON_NOTES: "- Wren kept bees once.",
+            OBSERVED: "- Wren was drawn with a red scarf in the art channel.\n- Wren sold a brass key.",
+        })
+        (docs.root / "state" / "provenance.jsonl").write_text(
+            json.dumps({"file": "characters/wren.md", "kind": "lore", "source": "harbour", "first": 55, "last": 60, "fact": "x"}) + "\n",
+            encoding="utf-8")
+        since = {}
+        cog = rebuild_cog(docs, collator_cfg, canon=["Wren keeps the Gull Rock lighthouse."], lore=["Wren sold a brass key."], since_seen=since)
+        summary = await cog.rebuild_everything()
+
+        wren = parse_sheet(docs.character_sheet("Wren"))[1]
+        assert wren[OWNER_NOTES] == "- Wren is left-handed."
+        assert wren[CANON_NOTES] == "- Wren keeps the Gull Rock lighthouse."
+        # Only what the roleplay channels read today still say is left.
+        assert wren[OBSERVED] == "- Wren sold a brass key."
+        # Roleplay is read again from the first message notes were ever taken from; descriptions, from the start.
+        assert since == {"descriptions": None, "harbour": 55}
+        assert cog.said and cog.said[0].startswith("Starting a full rebuild of my notes.") and "many hours" in cog.said[0]
+        assert summary.startswith("Rebuilt all of my notes: re-read 2 messages from the description and roleplay channels")
+        assert json.loads((docs.root / "state" / "rules-applied.json").read_text(encoding="utf-8")) == {
+            "harbour": Rule(note="Read with care.").fingerprint()}
+        assert list((docs.root / "_superseded").glob("*-before-rules/characters/wren.md"))
+        assert not (docs.root / "state" / "rebuild").exists()
+        assert cog.collator.checkpoint() == {"1": 199, "2": 199}
+    run(go())
+
+
+def test_a_rebuild_of_the_descriptions_alone_leaves_roleplay_notes_and_stays_quiet(docs, sheet, collator_cfg, monkeypatch):
+    async def go():
+        monkeypatch.setattr(collation_cog, "Collator", Reading)
+        collator_cfg.chunk_chars = 4000
+        sheet("Wren", **{CANON_NOTES: "- Wren kept bees once.", OBSERVED: "- Wren sold a brass key."})
+        since = {}
+        cog = rebuild_cog(docs, collator_cfg, canon=["Wren keeps the Gull Rock lighthouse."], lore=["Not read."], since_seen=since)
+        await cog.rebuild_canon()
+        wren = parse_sheet(docs.character_sheet("Wren"))[1]
+        assert wren[CANON_NOTES] == "- Wren keeps the Gull Rock lighthouse." and wren[OBSERVED] == "- Wren sold a brass key."
+        assert since == {"descriptions": None} and cog.said == []
+    run(go())
