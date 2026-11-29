@@ -19,6 +19,17 @@ max_seconds = 45
 # PC sleep on its usual timer even with the bot running.
 keep_awake = true
 
+[folding]
+# Let Folding@home use the processor while the bot is not using the model.
+# Needs the Folding@home client (version 7) installed and running, with a
+# CPU slot. The bot pauses it just before it uses the model and resumes it
+# once the model has been idle for resume_after_seconds; it leaves folding
+# paused when it stops. The model stays loaded throughout. Off by default.
+enabled = false
+host = "127.0.0.1"
+port = 36330
+resume_after_seconds = 120
+
 [llama]
 server_exe = "runtime/llama-server.exe"
 model = "models/model.gguf"

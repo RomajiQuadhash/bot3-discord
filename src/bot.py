@@ -15,6 +15,7 @@ from discord.ext import commands
 import sharing
 from rp import content
 from services import host_events, keep_awake
+from services.folding import Folding, ModelLock
 from services.llama_server import LlamaServer, LlamaServerConfig
 from services.llm import ChatBackend, DeepSeekBackend, GenParams, LlamaCppBackend
 from settings import load_settings, resolve_path
@@ -51,7 +52,12 @@ class Bot(commands.Bot):
         self.dm_allowed_ids = self._id_set("DM_ALLOWED_IDS")
         self.llm: ChatBackend | None = None
         # The model serves one request at a time; replies and collation share it.
-        self.llm_lock = asyncio.Lock()
+        # Taking it also pauses Folding@home, where that is turned on.
+        fold = getattr(self.settings, "folding", None)
+        self.folding = (
+            Folding(fold.host, fold.port, fold.resume_after_seconds) if fold is not None and fold.enabled else None
+        )
+        self.llm_lock = ModelLock(self.folding)
         # Replies outrank background work: reply_wanted is set while any reply
         # is waiting for or using the model, replies_idle while none is.
         self._replies_pending = 0
@@ -425,6 +431,8 @@ class Bot(commands.Bot):
 
     async def _shut_down(self) -> None:
         keep_awake.release()
+        if self.folding:
+            await self.folding.stop()
         # Look offline first. It takes a moment, and when the window is being
         # closed there are only a few seconds before Windows ends the program.
         await self._show_offline()

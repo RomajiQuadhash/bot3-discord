@@ -97,6 +97,7 @@ src/
     llm.py                the model backends, and the speed tracker (Pace)
     llama_server.py       starting and stopping llama-server.exe
     keep_awake.py         asking Windows not to sleep while the bot runs
+    folding.py            pausing Folding@home while the model is in use
     host_events.py        notice from Windows of the window closing and of sleep and wake
 
 tests/                    the test suite (see "Tests")

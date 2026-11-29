@@ -298,6 +298,25 @@ guess off. Description channels are read in full, whatever they contain.
 
 Notes taken before this was added are not revisited.
 
+## Folding@home in the idle time
+
+With `folding.enabled = true` in `settings.local.toml`, the bot lets a
+Folding@home client on the same PC use the processor whenever the model is
+not in use. The model stays loaded; nothing is unloaded to make room.
+
+- It pauses folding just before it uses the model, for a reply, a question
+  or note-taking, and resumes it after the model has been idle for
+  `folding.resume_after_seconds` (two minutes unless changed).
+- It leaves folding paused when it stops, and starts each run paused.
+- It only sends "pause" and "unpause" to the client's local command port. It
+  changes none of the client's settings. The client must be version 7 and
+  already running.
+- If the client is not running, the log says so once and the bot carries on.
+- Use a CPU slot only. A GPU slot would compete with the model for the
+  graphics card's memory.
+
+The log has a line each time folding is paused or resumed.
+
 ## How freely it plays
 
 `rp.style` in `settings.toml` sets how closely the bot keeps to its notes
