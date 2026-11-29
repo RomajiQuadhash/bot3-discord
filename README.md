@@ -194,6 +194,7 @@ Everything the bot knows about the world lives under `paths.docs_dir`:
 | `world.md` | Notes on the setting as a whole |
 | `worlds/<name>.md` | Notes on one world (one channel group) |
 | `characters/<name>.md` | One sheet per character, starting with a `# Name` heading |
+| `species/<name>.md` | One sheet per species: a kind of creature or people that some characters are. Known about, never played |
 | `channel-rules.toml` | Conventions for particular channels, if any |
 | `output/rp_output.md` | Every reply the bot has written, with model and timing |
 

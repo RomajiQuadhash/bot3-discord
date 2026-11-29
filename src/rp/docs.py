@@ -3,11 +3,11 @@
 Layout under the docs folder (none of it is ever committed):
     premise.md            the setting in a few paragraphs
     world.md              notes about the setting as a whole
+    species/<name>.md     a kind of creature or people that some characters are; never played
     worlds/<slug>.md      notes about one world (one channel group on the server)
     characters/<slug>.md  one sheet per character
     state/channels.json   per-channel reply mode, length and optional pinned character
     state/voices.json     which character each recent bot message was spoken as
-    state/species.json    sheets that are a kind of creature or people, not one character
     state/words.json      names that are a word of the setting, not a character or a species
     state/people.json     names a moderator said are a person here, never to be given a sheet
     output/rp_output.md   every reply the bot has written, for review
@@ -113,9 +113,19 @@ def is_person(name: str, people, shared=()) -> bool:
 class DocsStore:
     def __init__(self, root: Path) -> None:
         self.root = root
-        for sub in ("characters", "worlds", "state", "output"):
+        for sub in ("characters", "species", "worlds", "state", "output"):
             (root / sub).mkdir(parents=True, exist_ok=True)
         self._state_path = root / "state" / "channels.json"
+        self._move_marked_species()
+
+    def _move_marked_species(self) -> None:
+        """Once: species used to be a list of names, with their sheets among the characters'."""
+        old = self.root / "state" / "species.json"
+        if not old.exists():
+            return
+        for name in json.loads(old.read_text(encoding="utf-8")):
+            self.set_species(name, True)
+        old.rename(old.with_name("species.json.moved-to-folder"))
 
     def _read(self, path: Path, limit: int | None = None) -> str:
         if not path.exists():
@@ -172,13 +182,34 @@ class DocsStore:
         A name can be marked before there is a sheet for it, so that no
         character is ever made of it.
         """
-        path = self.root / "state" / "species.json"
-        return list(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else []
+        return self._titles("species")
 
     def species_names(self) -> list[str]:
-        """The sheets on file that are marked as a species."""
-        marked = {alias_key(name) for name in self.species()}
-        return [name for name in self.character_names() if alias_key(name) in marked] if marked else []
+        """The species there is something on file about: not the ones known by name alone."""
+        return [name for name in self.species() if self._has_notes(self.root / "species" / f"{slugify(name)}.md")]
+
+    @staticmethod
+    def _has_notes(path: Path) -> bool:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines() if path.exists() else []
+        return any(line.strip() and not line.startswith("#") for line in lines)
+
+    def species_sheet(self, name: str, limit: int | None = None) -> str:
+        """The notes on a species, or '' when it is known by name alone."""
+        return self._read(self.root / "species" / f"{slugify(name)}.md", limit)
+
+    def sheet_path(self, name: str) -> Path:
+        """Where a name's sheet is, or would be: with the species if it is one, else with the characters."""
+        species = self.root / "species" / f"{slugify(name)}.md"
+        return species if species.exists() else self.root / "characters" / f"{slugify(name)}.md"
+
+    def _refile(self, old: str, new: str) -> None:
+        """Keep the logs that name a sheet's file pointing at it after it moves."""
+        for log in ("provenance.jsonl", "rejected.jsonl"):
+            path = self.root / "state" / log
+            if path.exists():
+                text = path.read_text(encoding="utf-8")
+                if f'"{old}"' in text:
+                    path.write_text(text.replace(f'"file": "{old}"', f'"file": "{new}"'), encoding="utf-8")
 
     def kind_names(self) -> dict[str, str]:
         """Every name that means a species: {name: the species}. Its own name, and any merged into it."""
@@ -202,11 +233,27 @@ class DocsStore:
         path.write_text(json.dumps(sorted(marked), indent=2, ensure_ascii=False), encoding="utf-8")
 
     def set_species(self, name: str, on: bool) -> None:
-        marked = [n for n in self.species() if alias_key(n) != alias_key(name)]
-        if on:
-            marked.append(" ".join(name.split()))
-        path = self.root / "state" / "species.json"
-        path.write_text(json.dumps(sorted(marked), indent=2, ensure_ascii=False), encoding="utf-8")
+        """Make a name a species, or a character again, by where its sheet is kept.
+
+        A species' sheet lives in the species folder. A name with nothing on
+        file yet gets a sheet there with only its title, which is enough to
+        keep a character from being made of it.
+        """
+        name = " ".join(name.split())
+        file = f"{slugify(name)}.md"
+        species, character = self.root / "species" / file, self.root / "characters" / file
+        if on and not species.exists():
+            if character.exists():
+                character.rename(species)
+                self._refile(f"characters/{file}", f"species/{file}")
+            else:
+                species.write_text(f"# {name}\n", encoding="utf-8")
+        elif not on and species.exists():
+            if not self._has_notes(species):
+                species.unlink()  # only ever a name
+            elif not character.exists():
+                species.rename(character)
+                self._refile(f"species/{file}", f"characters/{file}")
 
     def other_names(self) -> dict[str, str]:
         """Merged-away names that still mean one of the characters: {old name: sheet}."""

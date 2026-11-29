@@ -29,6 +29,7 @@ from rp.docs import DocsStore, add_alias, alias_key, read_aliases, slugify
 
 NOTE_SECTIONS = (OWNER_NOTES, CANON_NOTES, OBSERVED)
 WORLD_PREFIX = "world:"
+SPECIES_PREFIX = "species:"
 
 
 def target_path(docs: DocsStore, name: str) -> tuple[Path, str]:
@@ -39,7 +40,11 @@ def target_path(docs: DocsStore, name: str) -> tuple[Path, str]:
         if not world or world.lower() in ("general", "setting"):
             return docs.root / "world.md", "World"
         return docs.root / "worlds" / f"{slugify(world)}.md", world
-    return docs.root / "characters" / f"{slugify(name)}.md", name
+    if name.lower().startswith(SPECIES_PREFIX):
+        name = name[len(SPECIES_PREFIX):].strip()
+        return docs.root / "species" / f"{slugify(name)}.md", name
+    # A plain name is a character's sheet, or a species' where there is no such character.
+    return docs.sheet_path(name), name
 
 
 def numbered(path: Path) -> list[tuple[str, str]]:
@@ -492,7 +497,7 @@ def likely_species(docs: DocsStore, least: int = 2) -> list[tuple[str, int]]:
     this only lists candidates for a person to judge.
     """
     marked = {alias_key(name) for name in docs.species()}
-    files = [*(docs.root / "characters").glob("*.md"), *(docs.root / "worlds").glob("*.md"), docs.root / "world.md"]
+    files = [*(docs.root / "characters").glob("*.md"), *(docs.root / "species").glob("*.md"), *(docs.root / "worlds").glob("*.md"), docs.root / "world.md"]
     notes = [
         note for path in files if path.exists()
         for body in parse_sheet(path.read_text(encoding="utf-8"))[1].values() for note in _bullets(body)

@@ -126,6 +126,7 @@ of it is ever committed.
 | `premise.md` | The setting in a few paragraphs | You |
 | `world.md`, `worlds/<name>.md` | Notes on the setting, and on each world | `Collator` |
 | `characters/<name>.md` | One sheet per character | `Collator`, `rp/notes.py`, you |
+| `species/<name>.md` | One sheet per species: a kind of creature or people, never played. Title only where nothing is known but the name | `DocsStore.set_species`, `Collator`, you |
 | `channel-rules.toml` | Conventions for particular channels | You; template from `rp/rules.py` |
 | `output/rp_output.md` | Every reply the bot wrote, with timing | `DocsStore.append_output` |
 | `logs/bot.log` | The log: counts, timings, errors, never message text | `Bot._log_to_file` |
@@ -150,7 +151,6 @@ of it is ever committed.
 | `state/undo.json` | The last 30 corrections, for `/notes undo` | `rp/notes.py` |
 | `state/note-views.json` | The numbering each person last saw for each sheet | `rp/notes.py` |
 | `state/aliases.json` | Names merged away, and the sheet each now means | `merge_sheets` |
-| `state/species.json` | Sheets that are a kind of creature or people, not one character | `DocsStore.set_species` |
 | `state/words.json` | Names that are a word of the setting, neither character nor species | `DocsStore.set_word` |
 | `state/people.json` | Names a moderator said are a person's; nothing is ever filed under them | `DocsStore.set_person` |
 | `state/corrections.jsonl` | A dated log of every correction made by command | `rp/notes.py` |

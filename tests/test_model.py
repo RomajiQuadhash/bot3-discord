@@ -84,7 +84,7 @@ def test_one_of_a_species_gets_their_own_sheet_and_the_species_keeps_only_what_i
 
     with_model(work)
     moss = docs.character_sheet("Moss").lower()
-    kind = parse_sheet(docs.character_sheet("Marsh Hound"))[1]
+    kind = parse_sheet(docs.species_sheet("Marsh Hound"))[1]
     assert "ferry" in moss or "ear" in moss, "the individual has a sheet under his own name"
     assert not any(word in " ".join(kind.values()).lower() for word in ("left ear", "strangers", "ferry landing")), (
         "what is true of Moss alone is not filed as true of every Marsh Hound")

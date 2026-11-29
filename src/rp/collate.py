@@ -622,7 +622,11 @@ class Collator:
             name = base_name(name, self.players())
             if merged(name):
                 return merged(name)
-        return match_sheet(name, self.docs.character_names(), self.docs.species()) or name
+        # A species' own name stays the species; a longer name that contains it is someone else.
+        for kind in self.docs.species():
+            if slugify(kind) == slugify(name) or same_name(kind, name):
+                return kind
+        return match_sheet(name, self.docs.character_names()) or name
 
     def _one_character(self) -> list[str]:
         """Names joined by "and" that the owner says are one character."""
@@ -830,7 +834,7 @@ class Collator:
             if first is None:
                 return
             messages = messages[first:]
-        path = self.docs.root / "characters" / f"{slugify(name)}.md"
+        path = self.docs.sheet_path(name)
         text = path.read_text(encoding="utf-8") if path.exists() else ""
         title, sections = parse_sheet(text)
         addition = "\n\n".join(m.text.strip() for m in messages)
@@ -989,7 +993,7 @@ class Collator:
                 # Roleplay names its writers as well as its characters. A
                 # person on the server is not a character to keep notes on.
                 continue
-            path = self.docs.root / "characters" / f"{slugify(name)}.md"
+            path = self.docs.sheet_path(name)
             added["characters"] += await self._add_facts(path, name, section, character["facts"], origin)
             self._note_world(path, world)
         if data["world"]:
@@ -1066,7 +1070,7 @@ class Collator:
 
         marked = unmarked = moved = 0
         root = self.docs.root
-        files = [*(root / "characters").glob("*.md"), *(root / "worlds").glob("*.md"), root / "world.md"]
+        files = [*(root / "characters").glob("*.md"), *(root / "species").glob("*.md"), *(root / "worlds").glob("*.md"), root / "world.md"]
         for path in (p for p in files if p.exists()):
             title, sections = parse_sheet(path.read_text(encoding="utf-8"))
             changed = False
@@ -1131,7 +1135,7 @@ class Collator:
     def content_unjudged(self) -> list[Path]:
         """Files holding notes or a description that the model has not yet judged."""
         root, judged = self.docs.root, self._judged()
-        files = [*sorted((root / "characters").glob("*.md")), *sorted((root / "worlds").glob("*.md")), root / "world.md"]
+        files = [*sorted((root / "characters").glob("*.md")), *sorted((root / "species").glob("*.md")), *sorted((root / "worlds").glob("*.md")), root / "world.md"]
         return [
             path for path in files
             if path.exists() and self._content_items(path, set(judged.get(path.relative_to(root).as_posix(), [])))[2]
@@ -1326,7 +1330,8 @@ class Collator:
 
     def _note_files(self) -> list[Path]:
         root = self.docs.root
-        files = [root / "world.md", *sorted((root / "worlds").glob("*.md")), *sorted((root / "characters").glob("*.md"))]
+        files = [root / "world.md", *sorted((root / "worlds").glob("*.md")), *sorted((root / "characters").glob("*.md")),
+                 *sorted((root / "species").glob("*.md"))]
         return [path for path in files if path.exists()]
 
     def species_reading(self, chunk_chars: int) -> list[str]:
@@ -1435,16 +1440,17 @@ class Collator:
             counts["words"] += 1
         before = {alias_key(k) for k in self.docs.species()}
         for name, others in review.species:
-            sheets = {alias_key(sheet): sheet for sheet in self.docs.character_names()}
+            sheets = {alias_key(sheet): sheet for sheet in [*self.docs.character_names(), *self.docs.species()]}
             title = sheets.get(alias_key(name), " ".join(name.split()))
             self.docs.set_word(title, False)
             self.docs.set_species(title, True)
             for other in others:
-                if alias_key(other) in sheets:
-                    merge_sheets(self.docs, sheets[alias_key(other)], title)
+                if DocsStore._has_notes(self.docs.sheet_path(other)):
+                    # Whatever is on file under the other name, as a character or a species.
+                    merge_sheets(self.docs, sheets.get(alias_key(other), other), title)
                 else:
+                    self.docs.set_species(other, False)
                     add_alias(self.docs.root, other, title)
-                self.docs.set_species(other, False)
                 self._report(f"- **{other}** is another name for the species **{title}**")
                 counts["merged"] += 1
         kinds = self.docs.species()
@@ -1463,9 +1469,9 @@ class Collator:
         nothing is filed under it again.
         """
         root = self.docs.root
+        self.docs.set_species(name, False)
         sheets = {alias_key(sheet): sheet for sheet in self.docs.character_names()}
         title = sheets.get(alias_key(name), " ".join(name.split()))
-        self.docs.set_species(title, False)
         self.docs.set_word(title, False)
         self.docs.set_person(title, True)
         path = root / "characters" / f"{slugify(title)}.md"
@@ -1492,9 +1498,9 @@ class Collator:
         as a character under it again.
         """
         root = self.docs.root
+        self.docs.set_species(name, False)
         sheets = {alias_key(sheet): sheet for sheet in self.docs.character_names()}
         title = sheets.get(alias_key(name), " ".join(name.split()))
-        self.docs.set_species(title, False)
         self.docs.set_word(title, True)
         path = root / "characters" / f"{slugify(title)}.md"
         if alias_key(name) not in sheets or not path.exists():
@@ -1546,9 +1552,9 @@ class Collator:
         reported = False
         for path in self._note_files():
             title, sections = parse_sheet(path.read_text(encoding="utf-8"))
-            in_characters = path.parent.name == "characters"
-            if in_characters and alias_key(title) in species:
+            if path.parent.name == "species":
                 continue
+            in_characters = path.parent.name == "characters"
             world = "" if in_characters or path.name == "world.md" else title
             moved: dict[str, list[str]] = {}
             for section in (CANON_NOTES, OBSERVED):
@@ -1563,7 +1569,7 @@ class Collator:
                         keep.append(note)
                         continue
                     kind = match[0]
-                    target = root / "characters" / f"{slugify(kind)}.md"
+                    target = root / "species" / f"{slugify(kind)}.md"
                     if not reported:
                         self._report(f"\n## Species notes gathered {time.strftime('%Y-%m-%d %H:%M')}\n")
                         reported = True
@@ -1587,12 +1593,12 @@ class Collator:
         name of a character who has a sheet of their own. The sheet is copied
         aside first, and each move is listed in the tidy report.
         """
-        path = self.docs.root / "characters" / f"{slugify(kind)}.md"
+        path = self.docs.root / "species" / f"{slugify(kind)}.md"
         if not path.exists():
             return 0
         title, sections = parse_sheet(path.read_text(encoding="utf-8"))
         kinds = {alias_key(k) for k in self.docs.species()}
-        others = [n for n in self.docs.character_names() if alias_key(n) not in kinds and n != title]
+        others = self.docs.character_names()
         also = self.other_names()
         own = re.compile(
             r"(?<![\w-])(?:" + "|".join(

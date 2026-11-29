@@ -60,7 +60,7 @@ def restricted_counts(root: Path) -> tuple[int, int]:
     from rp.content import MARK
 
     marked = total = 0
-    for path in [*(root / "characters").glob("*.md"), *(root / "worlds").glob("*.md"), root / "world.md"]:
+    for path in [*(root / "characters").glob("*.md"), *(root / "species").glob("*.md"), *(root / "worlds").glob("*.md"), root / "world.md"]:
         if not path.exists():
             continue
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():

@@ -141,13 +141,13 @@ class Roleplay(commands.GroupCog, name="rp"):
         for name, kind in self.docs.kind_names().items():
             called.setdefault(kind, []).append(name)
         found = [n for n in names if any(names_kind(c, recent) for c in called.get(n, [n]))]
-        found += [n for n in names if any(names_kind(c, sheet) for c in called.get(n, [n]) for sheet in cast.values())]
+        # On a cast member's sheet, or in their very name: "Marsh Hound Moss" is a marsh hound.
+        about = [*cast.values(), *cast.keys()]
+        found += [n for n in names if any(names_kind(c, text) for c in called.get(n, [n]) for text in about)]
         chars = getattr(rp, "species_chars", 600)
         notes: dict[str, str] = {}
         for name in dict.fromkeys(found):
-            if any(same_name(name, member) for member in cast):
-                continue  # already given in full, as the one speaking
-            full = content.visible(self.docs.character_sheet(name), open_here)
+            full = content.visible(self.docs.species_sheet(name), open_here)
             text = brief_sheet(full, chars) if style == LOOSE else full[:chars]
             if text.strip():
                 notes[name] = text

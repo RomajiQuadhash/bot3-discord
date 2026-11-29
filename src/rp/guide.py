@@ -79,7 +79,8 @@ def build_guide(docs: DocsStore, cfg) -> str:
             parts.append("## Characters" if names else "## Species")
         elif kinds and name == kinds[0]:
             parts.append("## Species")
-        _, sections = parse_sheet(visible(docs.character_sheet(name), False))
+        sheet = docs.species_sheet(name) if name in kinds else docs.character_sheet(name)
+        _, sections = parse_sheet(visible(sheet, False))
         notes = _bullets(sections.get(CANON_NOTES, ""), cfg.character_notes_limit)
         seen = _bullets(sections.get(OBSERVED, ""), cfg.character_observed_limit)
         homes = [line[2:] for line in sections.get(WORLDS, "").splitlines() if line.startswith("- ")]

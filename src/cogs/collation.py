@@ -522,11 +522,11 @@ class Collation(commands.Cog):
             else:
                 if staging.exists():
                     shutil.rmtree(staging)
-                for folder in ("characters", "worlds"):
+                for folder in ("characters", "species", "worlds"):
                     shutil.copytree(root / folder, staging / folder)
                 if (root / "world.md").exists():
                     shutil.copy2(root / "world.md", staging / "world.md")
-                cleared = [*(staging / "characters").glob("*.md"), *(staging / "worlds").glob("*.md"), staging / "world.md"]
+                cleared = [*(staging / "characters").glob("*.md"), *(staging / "species").glob("*.md"), *(staging / "worlds").glob("*.md"), staging / "world.md"]
                 for path in cleared:
                     if not path.exists():
                         continue
@@ -583,12 +583,12 @@ class Collation(commands.Cog):
             stamp = time.strftime("%Y-%m-%d-%H%M")
             staged_files = {
                 path.relative_to(staging): path
-                for path in [*(staging / "characters").glob("*.md"), *(staging / "worlds").glob("*.md"), staging / "world.md"]
+                for path in [*(staging / "characters").glob("*.md"), *(staging / "species").glob("*.md"), *(staging / "worlds").glob("*.md"), staging / "world.md"]
                 if path.exists()
             }
             live_files = {
                 path.relative_to(root): path
-                for path in [*(root / "characters").glob("*.md"), *(root / "worlds").glob("*.md"), root / "world.md"]
+                for path in [*(root / "characters").glob("*.md"), *(root / "species").glob("*.md"), *(root / "worlds").glob("*.md"), root / "world.md"]
                 if path.exists()
             }
             for relative in sorted(set(staged_files) | set(live_files)):
@@ -862,7 +862,7 @@ class Collation(commands.Cog):
         """Copy the sheets aside before a correction pass changes them."""
         stamp = time.strftime("%Y-%m-%d-%H%M")
         target = self.docs.root / "_superseded" / f"{stamp}-before-rules"
-        for folder in ("characters", "worlds"):
+        for folder in ("characters", "species", "worlds"):
             source = self.docs.root / folder
             if source.exists() and not (target / folder).exists():
                 shutil.copytree(source, target / folder)

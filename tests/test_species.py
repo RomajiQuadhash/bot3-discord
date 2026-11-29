@@ -133,7 +133,7 @@ def test_marking_moves_notes_about_named_individuals_to_their_own_sheets(docs, s
     sheet("Moss", **{CANON_NOTES: "- Moss is a Marsh Hound."})
     docs.set_species(HOUND, True)
     assert Collator(docs, None, collator_cfg).move_individuals_off(HOUND) == 2
-    kind = parse_sheet((docs.root / "characters" / "marsh-hound.md").read_text(encoding="utf-8"))[1]
+    kind = parse_sheet((docs.root / "species" / "marsh-hound.md").read_text(encoding="utf-8"))[1]
     moss = parse_sheet((docs.root / "characters" / "moss.md").read_text(encoding="utf-8"))[1]
     assert kind[CANON_NOTES] == "- Marsh Hounds hunt in threes." and kind[OBSERVED] == "- A Marsh Hound was seen near the mill."
     assert moss[CANON_NOTES].splitlines() == ["- Moss is a Marsh Hound.", "- Moss guards the ferry at night."]
@@ -337,7 +337,7 @@ def test_applying_the_list_marks_the_species_and_gathers_what_is_said_of_each_ki
         def notes_of(folder, name):
             return parse_sheet((docs.root / folder / f"{name}.md").read_text(encoding="utf-8"))[1]
 
-        hound, wyrm = notes_of("characters", "marsh-hound"), notes_of("characters", "salt-wyrm")
+        hound, wyrm = notes_of("species", "marsh-hound"), notes_of("species", "salt-wyrm")
         assert hound[CANON_NOTES].splitlines() == ["- Marsh Hounds hunt in threes.", "- Most Marsh Hounds cannot cross salt water."]
         assert wyrm[CANON_NOTES] == "- A Salt Wyrm sleeps for a decade at a time."
         assert hound[WORLDS] == "- Saltmere" and wyrm[WORLDS] == "- Saltmere"
@@ -346,7 +346,7 @@ def test_applying_the_list_marks_the_species_and_gathers_what_is_said_of_each_ki
         assert notes_of("characters", "wren")[CANON_NOTES] == "- Wren keeps the Gull Rock lighthouse."
         assert notes_of("characters", "moss")[CANON_NOTES] == "- Moss is a Marsh Hound who guards the ferry."
         entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-        assert any(e["file"] == "characters/marsh-hound.md" and e["source"] == "bestiary" for e in entries)
+        assert any(e["file"] == "species/marsh-hound.md" and e["source"] == "bestiary" for e in entries)
         assert list((docs.root / "_superseded").glob("*-before-rules/worlds/saltmere.md"))
         # Doing it again finds nothing more to do.
         again = await job_cog(docs, collator).apply_species()
@@ -408,10 +408,10 @@ def test_another_name_for_a_species_is_folded_into_it(docs, sheet, collator_cfg)
         assert docs.species() == ["Marsh Hound", "Salt Wyrm"] and "Mire Dog" not in docs.character_names()
         assert docs.kind_names() == {"Marsh Hound": "Marsh Hound", "Salt Wyrm": "Salt Wyrm",
                                      "Mire Dog": "Marsh Hound", "Brine Serpent": "Salt Wyrm"}
-        hound = parse_sheet(docs.character_sheet("Marsh Hound"))[1][CANON_NOTES]
+        hound = parse_sheet(docs.species_sheet("Marsh Hound"))[1][CANON_NOTES]
         # The other name's own sheet, and notes that open with the other name, are all on the one sheet now.
         assert "- Mire Dogs are grey and long-legged." in hound and "- Mire Dogs fear fire." in hound
-        assert "Brine Serpents sink boats." in docs.character_sheet("Salt Wyrm")
+        assert "Brine Serpents sink boats." in docs.species_sheet("Salt Wyrm")
         # From now on either name is filed, and recognised, as the one species.
         assert collator._resolve_name("Mire Dog") == "Marsh Hound" and collator._resolve_name("brine serpent") == "Salt Wyrm"
         rp, model = make_roleplay(docs)
@@ -493,7 +493,7 @@ def test_notes_on_the_kind_do_not_go_to_a_character_whose_name_contains_the_kind
     sheet(MOSS, **{CANON_NOTES: "- Marsh Hound Moss is missing an ear."})
     docs.set_species(HOUND, True)
     assert Collator(docs, None, collator_cfg).move_individuals_off(HOUND) == 2
-    kind = parse_sheet(docs.character_sheet(HOUND))[1][CANON_NOTES].splitlines()
+    kind = parse_sheet(docs.species_sheet(HOUND))[1][CANON_NOTES].splitlines()
     assert kind == ["- Marsh Hounds hunt in threes.", "- A Marsh Hound cannot cross salt water."]
     assert "guards the ferry" in docs.character_sheet(MOSS) and "tax collector" in docs.character_sheet(MOSS)
 
@@ -540,4 +540,66 @@ def test_the_command_marks_a_person_and_can_take_it_back(docs, sheet):
         back = Interaction(Channel(1), moderator=True)
         await notes_cog.Notes.kind.callback(cog, back, name="danaplays", kind=SimpleNamespace(value="character"))
         assert docs.confirmed_people() == []
+    run(go())
+
+
+# --- species are kept in a folder of their own ------------------------------------------------------
+def test_a_species_sheet_lives_in_the_species_folder(docs, sheet):
+    hounds(sheet, docs, mark=False)
+    log = docs.root / "state" / "provenance.jsonl"
+    log.write_text(json.dumps({"file": "characters/marsh-hound.md", "section": CANON_NOTES, "fact": "x"}) + "\n", encoding="utf-8")
+    docs.set_species("marsh hound", True)
+    assert (docs.root / "species" / "marsh-hound.md").exists() and not (docs.root / "characters" / "marsh-hound.md").exists()
+    assert docs.species() == [HOUND] and HOUND not in docs.character_names()
+    assert json.loads(log.read_text(encoding="utf-8"))["file"] == "species/marsh-hound.md"
+    # The notes commands find it by its plain name, or said outright.
+    assert notes.target_path(docs, "Marsh Hound")[0] == docs.root / "species" / "marsh-hound.md"
+    assert notes.target_path(docs, "species: Marsh Hound")[0] == docs.root / "species" / "marsh-hound.md"
+    assert len(notes.numbered(notes.target_path(docs, HOUND)[0])) == 2
+    docs.set_species(HOUND, False)
+    assert HOUND in docs.character_names() and docs.species() == []
+    assert json.loads(log.read_text(encoding="utf-8"))["file"] == "characters/marsh-hound.md"
+
+
+def test_a_species_known_by_name_alone_is_a_sheet_with_only_its_title(docs):
+    docs.set_species("Salt Wyrm", True)
+    assert (docs.root / "species" / "salt-wyrm.md").read_text(encoding="utf-8") == "# Salt Wyrm\n"
+    assert docs.species() == ["Salt Wyrm"] and docs.species_names() == []
+    docs.set_species("Salt Wyrm", False)
+    assert not (docs.root / "species" / "salt-wyrm.md").exists() and docs.character_names() == []
+
+
+def test_the_old_list_of_marked_names_is_moved_into_the_folder_once(tmp_path, sheet, docs):
+    hounds(sheet, docs, mark=False)
+    (docs.root / "state" / "species.json").write_text(json.dumps(["Marsh Hound", "Salt Wyrm"]), encoding="utf-8")
+    from rp.docs import DocsStore
+    again = DocsStore(docs.root)
+    assert again.species() == ["Marsh Hound", "Salt Wyrm"] and again.species_names() == ["Marsh Hound"]
+    assert "Marsh Hound" not in again.character_names()
+    assert not (docs.root / "state" / "species.json").exists()
+    assert DocsStore(docs.root).species() == ["Marsh Hound", "Salt Wyrm"]
+
+
+def test_what_the_model_reports_of_a_species_is_filed_in_its_folder(docs, sheet, collator_cfg):
+    hounds(sheet, docs)
+
+    class Reporting(Collator):
+        async def extract(self, messages, kind, rule=Rule()):
+            return {"characters": [{"name": "marsh hound", "facts": ["Marsh Hounds sleep in the day."]},
+                                   {"name": "Tam the Marsh Hound", "facts": ["Tam the Marsh Hound is lame."]}], "world": []}, False
+
+    batch = [SourceMessage(1, "bestiary", "Dana", "Marsh Hounds sleep in the day. Tam the Marsh Hound is lame.", False, "")]
+    run(Reporting(docs, None, collator_cfg).ingest(batch, "canon"))
+    assert "sleep in the day" in docs.species_sheet(HOUND) and "lame" not in docs.species_sheet(HOUND)
+    assert "Tam the Marsh Hound" in docs.character_names() and HOUND not in docs.character_names()
+
+
+def test_a_character_named_for_their_species_brings_its_notes(docs, sheet):
+    async def go():
+        hounds(sheet, docs)
+        sheet(MOSS, **{CANON_NOTES: "- He guards the ferry."})
+        cog, model = make_roleplay(docs)
+        await say(cog, DM(5), "Marsh Hound Moss, come here.")
+        system = model.system
+        assert "### Marsh Hound Moss" in system and "### Marsh Hound\n" in system and "hunt in threes" in system
     run(go())

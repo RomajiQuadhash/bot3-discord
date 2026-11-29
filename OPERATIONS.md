@@ -430,9 +430,15 @@ A name can be marked before the bot has a sheet for it. Nothing is played
 under that name, and if the bot later learns something about the whole kind,
 the sheet it files that on is a species from the start.
 
-The list is kept in `state/species.json` in the docs folder. The sheets
-themselves stay with the character sheets, so every `/notes` command works
-on them.
+Species are kept in their own folder, `species/`, beside `characters/`. A
+sheet there is a species; moving a file between the two folders is all that
+marking does. A species the bot knows by name alone has a file with only
+its title, which is enough to stop a character being made of it. Every
+`/notes` command works on a species by its plain name, or as
+`species: Name` where a character has the same name.
+
+A character whose name contains a species' name, such as "Marsh Hound
+Moss", brings that species' notes with them into a scene.
 
 ## People are not characters
 

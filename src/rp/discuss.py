@@ -105,7 +105,7 @@ def _units(docs: DocsStore, open_here: bool) -> list[Note]:
     """Every note on file that may be used here."""
     files = [("the setting", docs.root / "world.md")]
     files += [(f"world {name}", docs.root / "worlds" / f"{slugify(name)}.md") for name in docs.world_names()]
-    files += [(name, docs.root / "characters" / f"{slugify(name)}.md") for name in docs.character_names()]
+    files += [(name, docs.sheet_path(name)) for name in [*docs.character_names(), *docs.species_names()]]
     return [unit for source, path in files for unit in _file_units(docs, source, path, open_here)]
 
 
@@ -141,16 +141,17 @@ def gather(
     if premise:
         add("The setting", premise[: min(1200, limit_chars // 5)])
 
-    names = docs.character_names()
+    names = [*docs.character_names(), *docs.species_names()]
     named = [name for _, name in find_characters(names, question, docs.other_names())][:3]
     for name in named:
         share = max(int(limit_chars * 0.55) // len(named), 400)
         also = [old for old, sheet in docs.other_names().items() if sheet == name]
         known_as = f"Also goes by: {', '.join(also)}.\n" if also else ""
-        body = _body(content.visible(docs.character_sheet(name), open_here), min(share, max(room, 0)))
+        sheet = docs.sheet_path(name).read_text(encoding="utf-8", errors="replace") if docs.sheet_path(name).exists() else ""
+        body = _body(content.visible(sheet, open_here), min(share, max(room, 0)))
         add(f"Character: {name}", known_as + body)
         sources.append(name)
-        shown_from(name, docs.root / "characters" / f"{slugify(name)}.md", body)
+        shown_from(name, docs.sheet_path(name), body)
 
     worlds = [w for w in docs.world_names() if _world_named(w, question)]
     if not worlds and scene_world and docs.world_notes(scene_world):

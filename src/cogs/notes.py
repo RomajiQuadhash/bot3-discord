@@ -38,9 +38,8 @@ class Notes(commands.GroupCog, name="notes"):
     async def _names(self, i: Interaction, current: str):
         if access.in_dm(i):
             return []  # nothing here works in a direct message, so nothing is offered
-        sheets = self.docs.character_names()
-        unfiled = [k for k in self.docs.species() if alias_key(k) not in {alias_key(s) for s in sheets}]
-        names = sheets + unfiled + [f"world: {w}" for w in self.docs.world_names()] + ["world: general"]
+        names = self.docs.character_names() + self.docs.species()
+        names += [f"world: {w}" for w in self.docs.world_names()] + ["world: general"]
         hits = [n for n in names if current.lower() in n.lower()]
         return [app_commands.Choice(name=n[:100], value=n[:100]) for n in hits[:25]]
 
@@ -262,10 +261,14 @@ class Notes(commands.GroupCog, name="notes"):
                 "is filed under their own."
             )
         elif sheet or marked or alias_key(name) in {alias_key(w) for w in [*self.docs.words(), *self.docs.confirmed_people()]}:
+            had_notes = bool(marked) and title in self.docs.species_names()
             self.docs.set_species(title, False)
             self.docs.set_word(title, False)
             self.docs.set_person(title, False)
-            reply = f"**{title}** is a character again, and I may play them." if sheet else f"**{title}** is no longer marked as a species."
+            reply = (
+                f"**{title}** is a character again, and I may play them." if sheet or had_notes
+                else f"**{title}** is no longer marked as a species."
+            )
         else:
             await i.response.send_message("-# There is no sheet or species under that name.", ephemeral=True)
             return
