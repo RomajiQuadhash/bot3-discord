@@ -20,6 +20,30 @@ _TITLES = {
     "lord", "professor", "prof", "king", "queen", "prince", "princess", "agent", "master",
 }
 
+# Everyday words that turn up inside names: "Ada and Bram", "The Man from Saltmere",
+# "Old Mother Hale". A sheet under such a name is not being named every time
+# someone writes "and", "man" or "from", so these never stand for the name on
+# their own. The rest of the name still does: "Ada", "Bram", "Saltmere", "Hale".
+_COMMON = frozenset(
+    """
+    a an the and or nor but of from with without for in on at to by as into onto over under upon off out
+    up down near via per than then not no yes
+    i me my you your he him his she her it its we us our they them their who whom whose
+    this that these those all any each both some none one two three four five six seven first second third last
+    is are was were be been has have had do does did can will
+    man men woman women boy girl girls boys child children kid baby people person someone
+    mother father brother sister son daughter aunt uncle twin twins brothers sisters family friend
+    old young big little small great new elder younger other same
+    van von der den del des dos das bin ibn
+    """.split()
+)
+
+
+def _part_counts(word: str) -> bool:
+    """Whether one word of a longer name is enough, on its own, to mean that name."""
+    word = fold(word)
+    return len(word) >= 3 and word not in _TITLES and word not in _COMMON
+
 
 # Common ways roleplayers mark a message as out of character.
 _OOC = re.compile(r"\s*(\(\(|\[\[|//|ooc\b)", re.IGNORECASE)
@@ -66,7 +90,7 @@ def _spans(name: str, lowered: str) -> list[tuple[int, int, bool]]:
     found = []
     keys = [(" ".join(words), True)]
     if len(words) > 1:
-        keys += [(w, False) for w in words if len(w) >= 3 and w not in _TITLES]
+        keys += [(w, False) for w in words if _part_counts(w)]
     for key, full in keys:
         for match in re.finditer(rf"(?<![a-z0-9-]){re.escape(key)}(?![a-z0-9-])", lowered):
             found.append((match.start(), match.end(), full))
@@ -145,7 +169,7 @@ def narrates(name: str, text: str) -> bool:
         return False
     forms = [re.escape(name.strip())]
     if len(words) > 1:
-        forms += [re.escape(w) for w in words if len(w) >= 3 and w.lower() not in _TITLES]
+        forms += [re.escape(w) for w in words if _part_counts(w)]
     for match in re.finditer(rf"(?<![\w-])(?:{'|'.join(forms)})(?![\w-])", text, re.IGNORECASE):
         before, after = text[: match.start()].rstrip(), text[match.end():]
         if after.startswith(":"):

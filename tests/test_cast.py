@@ -90,6 +90,28 @@ def test_one_word_of_a_longer_name_is_enough():
     assert narrates("Old Tom Barley", "Barley counted the coins twice.")
 
 
+@pytest.mark.parametrize("name, text", [
+    ("Ada and Bram", "I sit down and wait for the rain to stop."),
+    ("The Man from Saltmere", "A man walks in from the cold."),
+    ("Old Mother Hale", "My mother was old when she told me that."),
+])
+def test_an_everyday_word_inside_a_name_does_not_name_the_character(name, text):
+    assert find_mentions([name, "Rook"], text) == []
+    assert not narrates(name, text)
+    # Nobody was named, so nobody is brought into the scene: not as the
+    # speaker, and not as a character the model is offered.
+    c = decide(scene(("Dana", text, False), ("Dana", "Hello there.", False)), [name, "Rook"], respond="always")
+    assert (c.lead, c.cast) == ("", [])
+    assert not decide(scene(("Dana", text, False)), [name, "Rook"], respond="conversational").reply
+
+
+def test_the_real_words_of_such_a_name_still_name_the_character():
+    assert [n for _, n in find_mentions(["Ada and Bram", "Rook"], "Bram, are you coming?")] == ["Ada and Bram"]
+    assert [n for _, n in find_mentions(["The Man from Saltmere"], "Ask the one from Saltmere.")] == ["The Man from Saltmere"]
+    assert [n for _, n in find_mentions(["Ada and Bram"], "Ada and Bram waved from the dock.")] == ["Ada and Bram"]
+    assert narrates("Ada and Bram", "Ada and Bram waved from the dock.")
+
+
 # --- the casting decision --------------------------------------------------------
 def test_a_named_character_answers():
     c = decide(scene(("Dana", "Rook, are you open this morning?", False)), NAMES, respond="addressed")
