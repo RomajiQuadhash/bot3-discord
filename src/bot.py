@@ -300,8 +300,11 @@ class Bot(commands.Bot):
         # decides who may run them and where.
         try:
             synced = await self.tree.sync()
+            # Read from what was sent: Discord's answer to a sync does not
+            # reliably say where each command is offered.
+            dm_channel = discord.app_commands.AppCommandContext.DM_CHANNEL
             in_dms = sorted(
-                c.name for c in synced if getattr(c.allowed_contexts, "dm_channel", None) is not False
+                c.name for c in self.tree.get_commands() if dm_channel in (c.to_dict(self.tree).get("contexts") or [])
             )
             self.logger.info(
                 f"Synced {len(synced)} application commands; offered in direct messages too: {', '.join(in_dms) or 'none'}"
