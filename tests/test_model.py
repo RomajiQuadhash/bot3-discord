@@ -73,6 +73,37 @@ def test_notes_are_taken_from_a_description(docs, cfg):
     assert "lighthouse" in sections[CANON_NOTES].lower() and CANON_TEXT in sections
 
 
+def test_one_of_a_species_gets_their_own_sheet_and_the_species_keeps_only_what_is_true_of_all(docs, sheet, cfg):
+    sheet("Marsh Hound", **{CANON_NOTES: "- Marsh Hounds are grey, long-legged dogs of the salt flats."})
+    docs.set_species("Marsh Hound", True)
+    text = ("Moss is a Marsh Hound who guards the ferry landing at night. He is missing his left ear and will not "
+            "take food from strangers. Marsh Hounds hunt in threes and cannot cross salt water.")
+
+    async def work(llm):
+        return await Collator(docs, llm, cfg).ingest([SourceMessage(1, "the-ferry", "Dana", text, False, "Saltmere")], "lore")
+
+    with_model(work)
+    moss = docs.character_sheet("Moss").lower()
+    kind = parse_sheet(docs.character_sheet("Marsh Hound"))[1]
+    assert "ferry" in moss or "ear" in moss, "the individual has a sheet under his own name"
+    assert not any(word in " ".join(kind.values()).lower() for word in ("left ear", "strangers", "ferry landing")), (
+        "what is true of Moss alone is not filed as true of every Marsh Hound")
+
+
+def test_two_characters_described_together_get_a_sheet_each(docs, cfg):
+    text = ("Ada and Bram are cousins who share the old customs house. Ada mends clocks and never raises her voice. "
+            "Bram is afraid of deep water and keeps the accounts.")
+
+    async def work(llm):
+        return await Collator(docs, llm, cfg).ingest([SourceMessage(1, "characters", "Dana", text, False, "Saltmere")], "canon")
+
+    with_model(work)
+    names = docs.character_names()
+    assert "Ada" in names and "Bram" in names and not any(" and " in name for name in names)
+    assert "clock" in docs.character_sheet("Ada").lower() and "water" in docs.character_sheet("Bram").lower()
+    assert "clock" not in docs.character_sheet("Bram").lower()
+
+
 def test_the_model_tells_restricted_notes_from_ordinary_ones(docs, sheet, cfg):
     path = sheet("Wren", **{CANON_NOTES: "\n".join(f"- {n}" for n in [PLAIN[0], EXPLICIT[0], PLAIN[1], PLAIN[2]]),
                             OBSERVED: "\n".join(f"- {n}" for n in [EXPLICIT[1], PLAIN[3]])})

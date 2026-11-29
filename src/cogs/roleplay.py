@@ -19,8 +19,8 @@ from discord.ext import commands
 
 import sharing
 from rp import content, ooc
-from rp.cast import NARRATOR, decide, mention_position, same_character, same_name
-from rp.docs import ChannelSettings, DocsStore, is_person
+from rp.cast import NARRATOR, decide, mention_position, names_kind, same_character, same_name
+from rp.docs import ChannelSettings, DocsStore, alias_key, is_person
 from rp.length import ORDER, plan_length, trim_to_sentence
 from rp.prompt import (
     FREEFORM,
@@ -121,7 +121,34 @@ class Roleplay(commands.GroupCog, name="rp"):
         """
         people = self.docs.people()
         shared = getattr(self.cfg.rp, "shared_names", [])
-        return [name for name in self.docs.character_names() if not is_person(name, people, shared)]
+        # A species is not a character either: it is what some characters are.
+        kinds = {alias_key(kind) for kind in self.docs.species()}
+        return [
+            name for name in self.docs.character_names()
+            if alias_key(name) not in kinds and not is_person(name, people, shared)
+        ]
+
+    def _kinds_in_scene(self, history, cast: dict[str, str], style: str, open_here: bool) -> dict[str, str]:
+        """Notes on the species this scene involves: named in it lately, or on the sheets of its cast."""
+        rp = self.cfg.rp
+        names, most = self.docs.species_names(), getattr(rp, "max_species", 2)
+        if not names or style == FREEFORM or most <= 0:
+            return {}
+        recent = " ".join(m.text for m in history[-6:])
+        found = [n for n in names if names_kind(n, recent)]
+        found += [n for n in names if any(names_kind(n, sheet) for sheet in cast.values())]
+        chars = getattr(rp, "species_chars", 600)
+        notes: dict[str, str] = {}
+        for name in dict.fromkeys(found):
+            if any(same_name(name, member) for member in cast):
+                continue  # already given in full, as the one speaking
+            full = content.visible(self.docs.character_sheet(name), open_here)
+            text = brief_sheet(full, chars) if style == LOOSE else full[:chars]
+            if text.strip():
+                notes[name] = text
+            if len(notes) >= most:
+                break
+        return notes
 
     def _style(self, settings: ChannelSettings) -> str:
         chosen = settings.style or getattr(self.cfg.rp, "style", "strict")
@@ -141,6 +168,8 @@ class Roleplay(commands.GroupCog, name="rp"):
             return True
         names = self._playable() + list(self.docs.other_names()) + ([pinned] if pinned else [])
         if any(mention_position(name, message.content) >= 0 for name in names):
+            return True
+        if any(names_kind(kind, message.content) for kind in self.docs.species()):
             return True
         since = self._since_bot.get(message.channel.id)
         # Unknown after a restart: let the scene itself decide.
@@ -653,6 +682,7 @@ class Roleplay(commands.GroupCog, name="rp"):
                 max_cast=rp.max_cast,
                 also=also,
                 reserved=settings.reserved,
+                kinds=self.docs.species(),
             )
             # Sync the cheap counter with what the scene actually shows.
             bot_turns = [n for n, m in enumerate(history) if m.is_bot]
@@ -703,6 +733,7 @@ class Roleplay(commands.GroupCog, name="rp"):
                 style=style,
                 directions=directions,
                 writers=casting.written,
+                kinds=self._kinds_in_scene(history, cast, style, open_here),
                 played={
                     name: sheet(name, False)
                     for name in [
@@ -935,10 +966,13 @@ class Roleplay(commands.GroupCog, name="rp"):
         if not names:
             await i.response.send_message("-# No character sheets yet.", ephemeral=True)
             return
-        aside = [n for n in self.docs.character_names() if n not in names]
+        kinds = self.docs.species_names()
+        aside = [n for n in self.docs.character_names() if n not in names and n not in kinds]
         note = (
             f"\n-# Not played, because the name belongs to a person here: {', '.join(aside)}." if aside else ""
         )
+        if kinds:
+            note += f"\n-# Species, which are kinds of creature or people and not characters: {', '.join(kinds)}."
         await sharing.send_private(
             self.bot, i, f"**Characters the bot has notes on ({len(names)})**\n" + ", ".join(names) + note, "/rp characters"
         )

@@ -101,6 +101,12 @@ min_reply_tokens = 90
 sheet_chars = 6000
 world_chars = 4000
 other_sheet_chars = 1200
+# A sheet marked as a species with /notes kind is a kind of creature or people,
+# not a character. When one is named in a scene, or on the sheet of someone
+# in it, its notes are given to the model: at most this many species, and
+# this many characters of notes on each. 0 for max_species leaves them out.
+max_species = 2
+species_chars = 600
 # How closely the bot keeps to its notes, where a channel has not chosen for
 # itself with /rp style:
 #   "strict"    the notes are treated as true, and the speaker gets a full sheet;

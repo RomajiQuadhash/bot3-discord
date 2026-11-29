@@ -478,6 +478,43 @@ def find_duplicates(docs: DocsStore) -> list[tuple[str, str, str]]:
     return pairs
 
 
+# Words that come before a kind of thing and seldom before a person's name.
+_BEFORE_A_KIND = (
+    "an?|another|every|each|most|many|some|all|few|several|both|two|three|four|five|wild|young|adult|baby|fellow|other"
+)
+
+
+def likely_species(docs: DocsStore, least: int = 2) -> list[tuple[str, int]]:
+    """Sheets whose name the notes use as a kind of thing: (name, how many notes do so).
+
+    "A Marsh Hound", "most Marsh Hounds" and "Moss is a Marsh Hound" speak of
+    a kind; nobody writes "an Ada" or "the Adas". Nothing is changed here:
+    this only lists candidates for a person to judge.
+    """
+    marked = {alias_key(name) for name in docs.species()}
+    files = [*(docs.root / "characters").glob("*.md"), *(docs.root / "worlds").glob("*.md"), docs.root / "world.md"]
+    notes = [
+        note for path in files if path.exists()
+        for body in parse_sheet(path.read_text(encoding="utf-8"))[1].values() for note in _bullets(body)
+    ]
+    lowered = [note.lower() for note in notes]
+    found = []
+    for name in docs.character_names():
+        if alias_key(name) in marked:
+            continue
+        key = r"\s+".join(re.escape(word) for word in name.split())
+        uses = re.compile(
+            rf"\b(?:{_BEFORE_A_KIND})\s+{key}\b(?!['\u2019])|\b{key}e?s\b(?!['\u2019])"
+            rf"|\bis\s+(?:an?|the)\s+(?:[\w-]+\s+){{0,2}}{key}\b",
+            re.IGNORECASE,
+        )
+        plain = name.lower()
+        count = sum(1 for note, low in zip(notes, lowered) if plain in low and uses.search(note))
+        if count >= least:
+            found.append((name, count))
+    return sorted(found, key=lambda pair: (-pair[1], pair[0]))
+
+
 def merge_tagged(docs: DocsStore, players: set[str] = frozenset()) -> list[tuple[str, str]]:
     """Fold every sheet whose name carries a player tag into the untagged character.
 

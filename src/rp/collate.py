@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from rp import content
-from rp.cast import find_characters, fold, mention_position, same_character, same_name
+from rp.cast import find_characters, fold, mention_position, names_kind, same_character, same_name
 from rp.content import RESTRICTED_TEXT
 from rp.docs import is_person
 from rp.docs import DocsStore, alias_key, other_names, read_aliases, slugify
@@ -71,6 +71,9 @@ a character comes from, is a fact about that character, not about the world.
 - Use each character's full name exactly as written. Different versions of a character are \
 different characters: a prefix, suffix or extra word that marks a version ("Robo-Ada", \
 "Old Ada") is part of the name, so never shorten it or merge it with the plain name.
+- A species or kind of creature is not a character. Report an individual under their own \
+name, with what kind they are as one of their facts. Use the kind's name for an entry only for \
+what the text says of the whole kind.
 - One entry is one character. When the text speaks of two characters together, report each \
 under their own name, never as a pair such as "Ada and Bram".
 - The person who posted a line is not its subject. Report a character only when the text \
@@ -193,18 +196,22 @@ def base_name(name: str, players: set[str] = frozenset()) -> str:
     return parts[0]
 
 
-def match_sheet(name: str, known: list[str]) -> str | None:
+def match_sheet(name: str, known: list[str], kinds: list[str] | tuple[str, ...] = ()) -> str | None:
     """The existing sheet a name belongs to, if any.
 
     The same name apart from a title always matches. A short form also
     matches its one longer form ("Rook" and "Rook Blackwood"), but only when
     there is exactly one candidate. A hyphenated name is a single word, so a
     prefixed version ("Robo-Rook") never matches the plain name.
+
+    `kinds` are sheets for a species. A longer name never falls to one of
+    those: "Moss the Marsh Hound" is a character, not the Marsh Hound sheet.
     """
     for existing in known:
         if slugify(existing) == slugify(name) or same_name(existing, name):
             return existing
-    loose = [existing for existing in known if same_character(existing, name)]
+    species = {alias_key(kind) for kind in kinds}
+    loose = [existing for existing in known if alias_key(existing) not in species and same_character(existing, name)]
     return loose[0] if len(loose) == 1 else None
 
 
@@ -440,10 +447,18 @@ def chunk_messages(messages: list[SourceMessage], max_chars: int) -> list[list[S
     return chunks
 
 
-def transcript(messages: list[SourceMessage], max_chars: int, rule: Rule = Rule()) -> str:
+def transcript(
+    messages: list[SourceMessage], max_chars: int, rule: Rule = Rule(), kinds: list[str] | tuple[str, ...] = ()
+) -> str:
     first = messages[0]
     world = rule.world or first.world
     lines = [f"(from: {first.source}" + (f", in the world: {world})" if world else ")")]
+    if kinds:
+        lines.append(
+            f"(These are kinds of creature or people in this setting, not characters: {', '.join(kinds)}. "
+            "An individual of a kind is reported under their own name. Only what is true of the whole "
+            "kind is reported under the kind's name.)"
+        )
     if rule.character_prefix:
         lines.append(
             f'(Every character named here is the "{rule.character_prefix}" version of that character, '
@@ -502,8 +517,12 @@ class Collator:
     async def extract(
         self, messages: list[SourceMessage], kind: str, rule: Rule = Rule()
     ) -> tuple[dict, bool]:
+        # Species the owner has marked, where this text names them: said outright,
+        # so that one of a kind is not reported as though the kind were its name.
+        text = " ".join([messages[0].source, *(m.text for m in messages)])
+        kinds = [k for k in self.docs.species() if names_kind(k, text)][:8]
         data, cut_off = await self._ask(
-            INSTRUCTIONS[kind], transcript(messages, self.cfg.chunk_chars, rule), EXTRACT_SCHEMA
+            INSTRUCTIONS[kind], transcript(messages, self.cfg.chunk_chars, rule, kinds), EXTRACT_SCHEMA
         )
         characters = [
             c
@@ -535,7 +554,7 @@ class Collator:
             name = base_name(name, self.players())
             if merged(name):
                 return merged(name)
-        return match_sheet(name, self.docs.character_names()) or name
+        return match_sheet(name, self.docs.character_names(), self.docs.species()) or name
 
     def _one_character(self) -> list[str]:
         """Names joined by "and" that the owner says are one character."""
@@ -1217,6 +1236,44 @@ class Collator:
             sections[section] = "\n".join(f"- {n}" for n in merged)
             target.write_text(render_sheet(existing_title or title, sections), encoding="utf-8")
         self._report(f"- Moved from **{source_title}** to **{title}** ({why}): {note}")
+
+    def move_individuals_off(self, kind: str) -> int:
+        """Move notes on a species' sheet that are about one named character to that character. Uses no model.
+
+        While a species was taken for a character, notes about anyone of that
+        kind could land on its sheet. A note is moved when it opens with the
+        name of a character who has a sheet of their own. The sheet is copied
+        aside first, and each move is listed in the tidy report.
+        """
+        path = self.docs.root / "characters" / f"{slugify(kind)}.md"
+        if not path.exists():
+            return 0
+        title, sections = parse_sheet(path.read_text(encoding="utf-8"))
+        kinds = {alias_key(k) for k in self.docs.species()}
+        others = [n for n in self.docs.character_names() if alias_key(n) not in kinds and n != title]
+        also = self.other_names()
+        moves = []
+        for section in (CANON_NOTES, OBSERVED):
+            keep = []
+            for note in _bullets(sections.get(section, "")):
+                opener = find_characters(others, note[:60], also)
+                if opener and opener[0][0] <= 4:
+                    moves.append((note, section, opener[0][1]))
+                else:
+                    keep.append(note)
+            if section in sections:
+                sections[section] = "\n".join(f"- {n}" for n in keep)
+        if not moves:
+            return 0
+        aside = self.docs.root / "_superseded" / f"{time.strftime('%Y-%m-%d-%H%M')}-species"
+        aside.mkdir(parents=True, exist_ok=True)
+        (aside / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+        self._report(f"\n## Species marked {time.strftime('%Y-%m-%d %H:%M')}: {title}\n")
+        for note, section, subject in moves:
+            target = self.docs.root / "characters" / f"{slugify(subject)}.md"
+            self._move_note(note, section, title, target, subject, "it is about them, not about the whole kind")
+        path.write_text(render_sheet(title, sections), encoding="utf-8")
+        return len(moves)
 
     def move_notes_by_subject(self) -> int:
         """Move notes whose subject is plainly another character. Uses no model.

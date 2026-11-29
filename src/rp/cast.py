@@ -130,6 +130,18 @@ def find_mentions(names: list[str], text: str) -> list[tuple[int, str]]:
     return sorted(mentions)
 
 
+def names_kind(kind: str, text: str) -> bool:
+    """Whether a text names a kind of creature or people: its whole name, one of them or several.
+
+    "Marsh Hound" is named by "a marsh hound" and by "three Marsh Hounds",
+    and not by "the hound" or "the marsh".
+    """
+    key = " ".join(_words(kind))
+    if not key:
+        return False
+    return bool(re.search(rf"(?<![a-z0-9-]){re.escape(key)}(?:e?s)?(?![a-z0-9-])", " ".join(_words(text))))
+
+
 def find_characters(names: list[str], text: str, also: dict[str, str] | None = None) -> list[tuple[int, str]]:
     """find_mentions, counting a character's other names as that character.
 
@@ -213,6 +225,7 @@ def decide(
     max_cast: int = 4,
     also: dict[str, str] | None = None,
     reserved: list[str] | None = None,
+    kinds: list[str] | None = None,
 ) -> Casting:
     """`history` is a list of rp.prompt.SceneMessage, oldest first.
 
@@ -223,6 +236,10 @@ def decide(
 
     `also` maps a character's other names onto the name of their sheet, so
     that being addressed by an old or local name still reaches them.
+
+    `kinds` names species: kinds of creature or people, which are not
+    characters. Naming one calls for a reply, since one of them may be meant,
+    but for no particular speaker: the model picks who answers.
 
     respond modes: "off" never replies; "addressed" replies when the bot is
     mentioned, replied to, or one of its characters is named; "conversational"
@@ -315,8 +332,12 @@ def decide(
     if lead and held(lead):
         # The character who would have answered is a player's now.
         lead, reason = "", "model chooses the speaker"
+    # A person who writes what the creature does is playing it themselves.
+    kind_named = any(names_kind(k, trigger.text) and not narrates(k, trigger.text) for k in kinds or [])
+    if kind_named and not lead:
+        reason = "a kind of creature was named"
 
-    if respond == "always" or mentioned or replied_to or addressed:
+    if respond == "always" or mentioned or replied_to or addressed or kind_named:
         reply = True
     else:
         reply = respond == "conversational" and conversing

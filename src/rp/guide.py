@@ -71,10 +71,14 @@ def build_guide(docs: DocsStore, cfg) -> str:
                 block += ["*Seen in roleplay:*", *seen]
             parts.append("\n".join(block))
 
-    names = docs.character_names()
-    if names:
-        parts.append("## Characters")
-    for name in names:
+    kinds = docs.species_names()
+    names = [name for name in docs.character_names() if name not in kinds]
+    # Characters first, then the kinds of creature and people some of them are.
+    for name in [*names, *kinds]:
+        if name == (names or kinds)[0]:
+            parts.append("## Characters" if names else "## Species")
+        elif kinds and name == kinds[0]:
+            parts.append("## Species")
         _, sections = parse_sheet(visible(docs.character_sheet(name), False))
         notes = _bullets(sections.get(CANON_NOTES, ""), cfg.character_notes_limit)
         seen = _bullets(sections.get(OBSERVED, ""), cfg.character_observed_limit)

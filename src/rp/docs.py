@@ -7,6 +7,7 @@ Layout under the docs folder (none of it is ever committed):
     characters/<slug>.md  one sheet per character
     state/channels.json   per-channel reply mode, length and optional pinned character
     state/voices.json     which character each recent bot message was spoken as
+    state/species.json    sheets that are a kind of creature or people, not one character
     output/rp_output.md   every reply the bot has written, for review
 """
 from __future__ import annotations
@@ -131,6 +132,27 @@ class DocsStore:
         """Names of the people who post on the server, as collected while reading it."""
         path = self.root / "state" / "players.json"
         return set(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else set()
+
+    def species(self) -> list[str]:
+        """Names a moderator marked as a species: a kind of creature or people, not one character.
+
+        A name can be marked before there is a sheet for it, so that no
+        character is ever made of it.
+        """
+        path = self.root / "state" / "species.json"
+        return list(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else []
+
+    def species_names(self) -> list[str]:
+        """The sheets on file that are marked as a species."""
+        marked = {alias_key(name) for name in self.species()}
+        return [name for name in self.character_names() if alias_key(name) in marked] if marked else []
+
+    def set_species(self, name: str, on: bool) -> None:
+        marked = [n for n in self.species() if alias_key(n) != alias_key(name)]
+        if on:
+            marked.append(" ".join(name.split()))
+        path = self.root / "state" / "species.json"
+        path.write_text(json.dumps(sorted(marked), indent=2, ensure_ascii=False), encoding="utf-8")
 
     def other_names(self) -> dict[str, str]:
         """Merged-away names that still mean one of the characters: {old name: sheet}."""

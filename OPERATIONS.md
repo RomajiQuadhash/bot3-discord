@@ -327,6 +327,38 @@ not in use. The model stays loaded; nothing is unloaded to make room.
 
 The log has a line each time folding is paused or resumed.
 
+## Species
+
+Some names on a server are not anybody's name: they are what some characters
+are. The bot cannot tell "Marsh Hound" the kind of animal from a character
+called that, so a moderator says so, with `/notes kind <name> species`.
+`/notes species` lists the ones marked and suggests others, from how the
+notes use each name.
+
+Once a sheet is marked as a species:
+
+- It is never chosen as the speaker and is left out of `/rp characters`.
+- When the kind is named in a scene, or on the sheet of someone in the
+  scene, its notes are given to the model as notes on a kind, not on an
+  individual. `rp.max_species` and `rp.species_chars` set how many and how
+  much; the `freeform` style leaves them out.
+- Naming the kind in a channel still draws a reply, as naming a character
+  does, but the model picks who answers: one of that kind with no name of
+  their own, or a character in the scene.
+- New notes about a named character of that kind go to that character. A
+  name that merely contains the species' name, such as "Moss the Marsh
+  Hound", is no longer filed on the species' sheet.
+- When reading messages that name the kind, the model is told it is a kind
+  and not a character.
+
+A name can be marked before the bot has a sheet for it. Nothing is played
+under that name, and if the bot later learns something about the whole kind,
+the sheet it files that on is a species from the start.
+
+The list is kept in `state/species.json` in the docs folder. The sheets
+themselves stay with the character sheets, so every `/notes` command works
+on them.
+
 ## How freely it plays
 
 `rp.style` in `settings.toml` sets how closely the bot keeps to its notes

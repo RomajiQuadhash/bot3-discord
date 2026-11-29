@@ -15,7 +15,8 @@ from discord.ext import commands
 
 import sharing
 from rp import notes
-from rp.docs import DocsStore
+from rp.collate import Collator
+from rp.docs import DocsStore, alias_key
 from settings import resolve_path
 
 
@@ -32,7 +33,9 @@ class Notes(commands.GroupCog, name="notes"):
         return True
 
     async def _names(self, i: Interaction, current: str):
-        names = self.docs.character_names() + [f"world: {w}" for w in self.docs.world_names()] + ["world: general"]
+        sheets = self.docs.character_names()
+        unfiled = [k for k in self.docs.species() if alias_key(k) not in {alias_key(s) for s in sheets}]
+        names = sheets + unfiled + [f"world: {w}" for w in self.docs.world_names()] + ["world: general"]
         hits = [n for n in names if current.lower() in n.lower()]
         return [app_commands.Choice(name=n[:100], value=n[:100]) for n in hits[:25]]
 
@@ -198,6 +201,67 @@ class Notes(commands.GroupCog, name="notes"):
             await i.response.send_message(text, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
         else:
             file = discord.File(io.BytesIO(text.encode("utf-8")), filename="duplicates.md")
+            await i.response.send_message("-# The list is attached.", file=file, ephemeral=True)
+
+    @app_commands.command(description="Say whether a sheet is one character, or a species: a kind of creature or people.")
+    @app_commands.describe(name="The sheet", kind="A species is never played as one character. Its notes describe all of its kind.")
+    @app_commands.choices(kind=[app_commands.Choice(name="species", value="species"),
+                                app_commands.Choice(name="character", value="character")])
+    @app_commands.autocomplete(name=_names)
+    async def kind(self, i: Interaction, name: str, kind: app_commands.Choice[str]) -> None:
+        if await self._denied(i):
+            return
+        name = " ".join(name.split())
+        sheet = next((n for n in self.docs.character_names() if alias_key(n) == alias_key(name)), None)
+        marked = next((n for n in self.docs.species() if alias_key(n) == alias_key(name)), None)
+        title = sheet or marked or name
+        if not name or name.lower().startswith(notes.WORLD_PREFIX):
+            await i.response.send_message("-# Give the name of a character sheet, or of a species.", ephemeral=True)
+            return
+        if kind.value == "species" and sheet:
+            self.docs.set_species(title, True)
+            moved = Collator(self.docs, self.bot.llm, self.bot.settings.collate).move_individuals_off(title)
+            reply = (
+                f"**{title}** is now a species. I will not play it as one character. Its notes are what I know of "
+                "the kind, and I am given them whenever one of that kind is in a scene."
+                + (f" Moved {moved} notes that were about a named character to that character's own sheet; "
+                   "they are listed in tidy-report.md, and the sheet was copied aside first." if moved else "")
+                + f" Check what is left with `/notes show {title}`."
+            )
+        elif kind.value == "species":
+            # No sheet yet: the name is marked all the same, so that none is made for a character of it.
+            self.docs.set_species(title, True)
+            reply = (
+                f"**{title}** is now a species. I have no sheet under that name, and I will not make a character "
+                "of it. What I learn about the whole kind will be filed under it; one of that kind who has a name "
+                "is filed under their own."
+            )
+        elif sheet or marked:
+            self.docs.set_species(title, False)
+            reply = f"**{title}** is a character again, and I may play them." if sheet else f"**{title}** is no longer marked as a species."
+        else:
+            await i.response.send_message("-# There is no sheet or species under that name.", ephemeral=True)
+            return
+        notes._log(self.docs, "kind", name=title, kind=kind.value)
+        await i.response.send_message(f"-# {reply}"[:1900], ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+    @app_commands.command(description="List the species on file, and sheets that look like a species.")
+    async def species(self, i: Interaction) -> None:
+        if await self._denied(i):
+            return
+        marked, likely = self.docs.species(), notes.likely_species(self.docs)
+        lines = [f"**Species ({len(marked)})**: " + (", ".join(marked) or "none marked yet")]
+        if likely:
+            lines += ["", f"{len(likely)} sheets look like a species, from how the notes use the name (\"a Name\", "
+                      "\"Names\"). Nothing has been changed. To mark one, run `/notes kind` with its name and `species`.", ""]
+            lines += [f"- **{name}** ({count} notes)" for name, count in likely]
+        else:
+            lines.append("-# No other sheet looks like a species.")
+        text = "\n".join(lines)
+        if len(text) <= 1900:
+            await i.response.send_message(text, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+        else:
+            file = discord.File(io.BytesIO(text.encode("utf-8")), filename="species.md")
             await i.response.send_message("-# The list is attached.", file=file, ephemeral=True)
 
     @app_commands.command(description="Re-read the description channels from scratch, e.g. after editing them.")

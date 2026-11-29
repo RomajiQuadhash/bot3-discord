@@ -105,6 +105,7 @@ def build_system_prompt(
     style: str = STRICT,
     directions: list[str] | None = None,
     writers: dict[str, str] | None = None,
+    kinds: dict[str, str] | None = None,
 ) -> str:
     """Everything that stays the same from turn to turn, so the server can cache it.
 
@@ -112,7 +113,8 @@ def build_system_prompt(
     ('' when nothing is recorded). `also_known` lists other names a character
     answers to. `style` says how far the notes bind. `directions` are things
     the players said out of character about how to run the scene. `writers`
-    maps a character to the person writing them.
+    maps a character to the person writing them. `kinds` maps a species in
+    this scene to the notes on it.
     """
     parts = [
         "You are the roleplay partner on a Discord server. You give voice to the "
@@ -172,6 +174,15 @@ def build_system_prompt(
         for name, sheet in (played or {}).items():
             if sheet.strip():
                 parts.append(f"### {name} (a player's character: for reference only, never yours to voice)\n{_embed(sheet)}")
+    if kinds:
+        parts.append(
+            "## Kinds of creature and people\nThese are kinds, not individuals. A character can be one of "
+            "them, and ones with no name of their own can turn up in a scene. What is said of a kind holds "
+            "for each of them, unless that character's own notes say otherwise. The notes on a kind are not "
+            "the story of any one of them."
+        )
+        for name, notes in kinds.items():
+            parts.append(f"### {name}\n{_embed(notes)}")
     # Where restricted notes were left out, the writing is held to the same level.
     if directions:
         parts.append(

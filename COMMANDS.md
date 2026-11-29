@@ -143,7 +143,9 @@ moderator: `/notes restrict` marks it.
 
 The bot reads the server's description channels and its roleplay, and keeps
 notes: a sheet for each character and notes on each world. Descriptions count
-for more than anything it picked up from roleplay. Each group of channels is
+for more than anything it picked up from roleplay. A sheet can also be for a
+species, a kind of creature or people that some characters are; the bot
+knows about the kind, but does not play it as though it were one person. Each group of channels is
 treated as its own world, and a character is expected to find other worlds
 unfamiliar unless their notes say otherwise.
 
@@ -267,6 +269,8 @@ outrank the description.
 | `/notes restore <name> <number>` | Puts a note from that list back, and lets the bot file it again. |
 | `/notes duplicates` | Lists sheets that look like the same character under two names. Nothing is merged; it is a list to judge. |
 | `/notes merge <source> <into>` | Folds one sheet into another. The old name means the kept character from then on: new notes under it are filed there, and someone addressing the old name in roleplay reaches that character. Use it for duplicates, and for a character who goes by a different name in one place. A merge cannot be undone with `/notes undo`. |
+| `/notes species` | Lists the sheets marked as a species, and sheets that look like one from how the notes use the name ("a Name", "Names"). Nothing is changed; it is a list to judge. |
+| `/notes kind <name> <species or character>` | Says whether a sheet is one character or a species: a kind of creature or people. A species is never played as one character. Its notes are given to the bot whenever one of that kind is in a scene. Marking a sheet also moves notes that open with a named character's name to that character's own sheet. A name with no sheet yet can be marked too, so that no character is ever made of it. `character` turns it back. |
 
 Things to know when using them:
 
@@ -290,6 +294,12 @@ Things to know when using them:
   not who the character is. Accents and capitals do not matter either. A
   hyphen inside a word is part of the name, so "Alternate-Rook" is a
   different character from Rook.
+- **A species is not a character.** A sheet such as "Marsh Hound" may be
+  something several characters are, not somebody's name. The bot cannot tell
+  on its own, so mark it with `/notes kind`. Until then it is treated as one
+  character, can be chosen to speak, and collects notes about anyone of that
+  kind. `/notes show`, `remove`, `edit` and the rest work on a species sheet
+  as on any other.
 - **Two characters never share a sheet.** Notes about "Ada and Bram" are
   filed on Ada's sheet and on Bram's, each getting the notes that name them.
 
