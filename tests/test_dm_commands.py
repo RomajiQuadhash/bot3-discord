@@ -181,6 +181,7 @@ def test_commands_on_the_shared_notes_must_be_run_on_the_server(docs, sheet):
             (notes_cog.Notes.rebuild, a_cog(notes_cog.Notes, bot, docs), {}),
             (notes_cog.Notes.species, a_cog(notes_cog.Notes, bot, docs), {}),
             (notes_cog.Notes.sample, a_cog(notes_cog.Notes, bot, docs), {}),
+            (notes_cog.Notes.check_notes, a_cog(notes_cog.Notes, bot, docs), {}),
         ]
         for command, cog, arguments in runs:
             # Even the owner: where a command is run decides this, not who runs it.

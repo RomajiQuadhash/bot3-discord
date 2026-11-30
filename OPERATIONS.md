@@ -409,6 +409,38 @@ service is a different thing, and this setting is not meant for one.
 `/status` names the note-taking model when there is one. After changing the
 model, `/notes rebuild everything: True` takes all the notes again with it.
 
+### How good are the notes? Checking by sample
+
+There are far too many notes to read. `/notes check` shows one picked at
+random, and you say whether it is right. Fifty verdicts tell you about all
+of them.
+
+- **What you see.** The note, whose sheet it is on, whether it came from
+  the descriptions or from roleplay, and the channel it was taken from. If
+  the channel still has that name there is a link to the first of the
+  messages it was read from. A note reworded when duplicates were merged
+  has no source on record, and says so.
+- **The verdicts.** *Right*. *Wrong: remove it* takes the note off the
+  sheet for good, as `/notes remove` does, and `/notes undo` puts it back.
+  *True, wrong sheet* leaves it where it is for you to move. *Not sure*
+  counts neither way.
+- **Every note has the same chance** of coming up, and none comes up
+  twice. That is what makes the result fair: do not skip the dull ones.
+- **The result.** `/notes check action: results` gives the share not
+  right, and the range the true share very likely lies in. After 30 checks
+  the range is still wide; 50 gives a fair idea and 100 a good one. It also
+  splits the count by descriptions and roleplay, which shows where the
+  note-taker is weaker.
+- **After a rebuild or a new model**, `/notes check action: start over`
+  begins a new count. The old verdicts are kept in `state/`, not deleted.
+- **One sheet.** `/notes check name: <a character>` draws only from that
+  sheet, for going through one character's notes. Those verdicts count
+  towards the overall figure too, so for a fair overall estimate use the
+  command without a name.
+
+To compare two models, run a check after each has taken the notes and set
+the two results side by side.
+
 ### Comparing two note-takers on a sample
 
 Before a model takes all the notes, it can take a few into a folder of its

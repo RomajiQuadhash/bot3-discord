@@ -15,10 +15,38 @@ from discord.ext import commands
 
 import access
 import sharing
-from rp import notes
+from rp import check, notes
 from rp.collate import SPECIES_FILE, Collator
 from rp.docs import DocsStore, alias_key
 from settings import resolve_path
+
+
+class CheckView(discord.ui.View):
+    """The verdicts a person can give on the note in front of them."""
+
+    def __init__(self, cog: "Notes", user_id: int, note: check.Note, name: str) -> None:
+        super().__init__(timeout=1800)
+        self.cog, self.user_id, self.note, self.name = cog, user_id, note, name
+        for label, verdict, style in (
+            ("Right", check.RIGHT, discord.ButtonStyle.success),
+            ("Wrong: remove it", check.WRONG, discord.ButtonStyle.danger),
+            ("True, wrong sheet", check.MISFILED, discord.ButtonStyle.secondary),
+            ("Not sure", check.UNSURE, discord.ButtonStyle.secondary),
+        ):
+            button = discord.ui.Button(label=label, style=style)
+            button.callback = self._judging(verdict)
+            self.add_item(button)
+        stop = discord.ui.Button(label="Stop and show results", style=discord.ButtonStyle.primary, row=1)
+        stop.callback = self._stop
+        self.add_item(stop)
+
+    def _judging(self, verdict: str):
+        async def callback(i: Interaction) -> None:
+            await self.cog.judge(i, self.note, verdict, self.name)
+        return callback
+
+    async def _stop(self, i: Interaction) -> None:
+        await i.response.edit_message(content=check.report(self.cog.docs)[:1900], view=None)
 
 
 class Notes(commands.GroupCog, name="notes"):
@@ -369,6 +397,64 @@ class Notes(commands.GroupCog, name="notes"):
             + (f" from {where}" if where.strip() else " from everywhere I read")
             + f" and take notes into `samples/{started}` in the docs folder. My own notes are not touched. "
             "`/status` shows how far along it is, and I send you a direct message when it is done.", ephemeral=True)
+
+    # --- checking the notes by sample ------------------------------------------
+    def _link(self, guild, source: dict | None) -> str:
+        """A link to the first message a note was read from, where the channel can still be found by name."""
+        if guild is None or not source or not source.get("first"):
+            return ""
+        places = [*getattr(guild, "text_channels", []), *getattr(guild, "threads", [])]
+        place = discord.utils.get(places, name=source.get("source"))
+        return f"https://discord.com/channels/{guild.id}/{place.id}/{source['first']}" if place else ""
+
+    def _next_card(self, i: Interaction, name: str, before: str = "") -> tuple[str, discord.ui.View | None]:
+        """The next note to judge, with its buttons; or the results, when there is none left."""
+        note = check.draw(self.docs, name)
+        if note is None:
+            done = "There is nothing left to check" + (f" on {name}." if name else ": every note I took has a verdict.")
+            return "\n".join(filter(None, [before, done, check.report(self.docs)]))[:1900], None
+        source = check.source_of(self.docs, note)
+        count = sum(entry["verdict"] != check.UNSURE for entry in check.judged(self.docs))
+        text = "\n".join(filter(None, [
+            f"-# {before}" if before else "",
+            f"**Check a note** ({count} checked so far" + (f", on {name} only" if name else "") + ")",
+            check.card(note, source, self._link(i.guild, source)),
+        ]))
+        return text[:1900], CheckView(self, i.user.id, note, name)
+
+    async def judge(self, i: Interaction, note: check.Note, verdict: str, name: str) -> None:
+        """Keep one verdict and put the next note in front of the person."""
+        if not access.is_moderator(self.bot, i):
+            await i.response.send_message("-# You do not have permission to do that.", ephemeral=True)
+            return
+        done = check.record(self.docs, note, verdict, i.user.id)
+        text, view = self._next_card(i, name, before=done)
+        await i.response.edit_message(content=text, view=view, allowed_mentions=discord.AllowedMentions.none())
+
+    @app_commands.command(name="check", description="Judge notes picked at random, to learn how good the notes are without reading them all.")
+    @app_commands.describe(
+        name="Check one sheet only: a character, a species, or 'world: Name'. Empty: any note on file.",
+        action="results: what the checks so far say. start over: put the verdicts away, after a rebuild or a new model.",
+    )
+    @app_commands.autocomplete(name=_names)
+    @app_commands.choices(action=[app_commands.Choice(name="results", value="results"),
+                                  app_commands.Choice(name="start over", value="start over")])
+    async def check_notes(self, i: Interaction, name: str = "", action: app_commands.Choice[str] | None = None) -> None:
+        if await self._denied(i):
+            return
+        if action is not None and action.value == "results":
+            await i.response.send_message(check.report(self.docs)[:1900], ephemeral=True)
+        elif action is not None:
+            put_away = check.start_over(self.docs)
+            await i.response.send_message(
+                f"-# Put away {put_away} verdicts. The next `/notes check` starts a new count; notes already "
+                "judged can come up again.", ephemeral=True)
+        else:
+            text, view = self._next_card(i, name)
+            if view is None:
+                await i.response.send_message(text, ephemeral=True)
+            else:
+                await i.response.send_message(text, view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
 async def setup(bot: commands.Bot) -> None:

@@ -281,6 +281,17 @@ def remove_notes(
     return removed, missing
 
 
+def remove_text(docs: DocsStore, file: str, section: str, text: str, reason: str = "") -> bool:
+    """Remove one note by its file and its words, as remove_notes does by number. False if it is not there."""
+    index = _take(docs.root / file, section, text)
+    if index is None:
+        return False
+    _reject(docs, file, section, text, reason)
+    _log(docs, "remove", file=file, note=text, reason=reason)
+    _remember(docs, {"action": "remove", "file": file, "items": [{"section": section, "text": text, "index": index}]})
+    return True
+
+
 def restrict_notes(
     docs: DocsStore, viewer, name: str, numbers: list[int], restricted: bool = True
 ) -> tuple[list[tuple[int, str]], list[int]]:

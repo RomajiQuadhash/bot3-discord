@@ -92,6 +92,7 @@ src/
     content.py            restricted notes: the mark, and where they may be used
     ooc.py                telling roleplay from out-of-character talk
     versions.py           the version history and release notes
+    check.py              checking the notes by sample: the draw, the verdicts, the estimate
     progress.py           the progress page for a long read
     status.py             the report /status gives
     guide.py              building the guide text and deciding when to post it
@@ -132,6 +133,7 @@ of it is ever committed.
 | `logs/bot.log` | The log: counts, timings, errors, never message text | `Bot._log_to_file` |
 | `progress.html`, `state/progress.json` | Progress of a long read | `rp/progress.py` |
 | `tidy-report.md` | Every note the bot itself moved or removed | `Collator._report` |
+| `state/checks.jsonl` | Each verdict a person gave on a note drawn at random; `checks-<time>.jsonl` are earlier rounds | `rp/check.py` |
 | `samples/<label>/` | Notes taken apart from the live ones, to compare note-taking models: sheets, `summary.txt`, and `done.json` (how far it got) | `Collation.sample` |
 | `state/sample.json` | The sample asked for and not yet finished, so a restart carries on with it | `Collation.start_sample`, `_carry_on_sample` |
 | `_superseded/` | Sheets as they were before each bulk change, and merged-away sheets | `Collation._backup_sheets`, `merge_sheets` |
