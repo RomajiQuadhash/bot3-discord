@@ -150,13 +150,51 @@ def test_the_command_shows_a_note_with_buttons_and_each_press_brings_the_next(do
 
 
 def test_a_link_leads_to_the_messages_a_note_was_read_from(docs, sheet):
-    on_file(docs, sheet)
-    cog = cog_for(docs)
-    guild = SimpleNamespace(id=7, text_channels=[SimpleNamespace(id=88, name="harbour")], threads=[])
-    source = check.source_of(docs, note(docs, "brass key"))
-    assert cog._link(guild, source) == "https://discord.com/channels/7/88/55"
-    assert cog._link(guild, {**source, "source": "a-channel-since-renamed"}) == ""
-    assert cog._link(None, source) == "" and cog._link(guild, None) == ""
+    async def go():
+        on_file(docs, sheet)
+        cog = cog_for(docs)
+        guild = SimpleNamespace(id=7, text_channels=[SimpleNamespace(id=88, name="harbour")], threads=[])
+        source = check.source_of(docs, note(docs, "brass key"))
+        assert await cog._link(guild, source) == "https://discord.com/channels/7/88/55"
+        assert await cog._link(guild, {**source, "source": "a-channel-since-renamed"}) == ""
+        assert await cog._link(None, source) == "" and await cog._link(guild, None) == ""
+    run(go())
+
+
+def test_of_channels_with_one_name_the_link_leads_to_the_one_the_note_came_from(docs, sheet):
+    import discord
+
+    class Place:
+        def __init__(self, id, group, holds=()):
+            self.id, self.name, self.holds, self.asked = id, "harbour", set(holds), 0
+            self.category = SimpleNamespace(name=group) if group else None
+
+        async def fetch_message(self, message_id):
+            self.asked += 1
+            if message_id not in self.holds:
+                raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "unknown message")
+
+    async def go():
+        on_file(docs, sheet)
+        cog = cog_for(docs)
+        source = check.source_of(docs, note(docs, "brass key"))  # from #harbour in Saltmere, message 55
+        first, right = Place(80, "Zero"), Place(81, "saltmere")
+        guild = SimpleNamespace(id=7, text_channels=[first, right], threads=[])
+        assert await cog._link(guild, source) == "https://discord.com/channels/7/81/55", "the one in the note's world"
+        assert first.asked == right.asked == 0, "the group's name settled it"
+
+        # No world on record, or none of that name: the channel that holds the message.
+        holder = Place(82, "", holds={55})
+        guild.text_channels = [first, holder, right]
+        assert await cog._link(guild, {**source, "world": ""}) == "https://discord.com/channels/7/82/55"
+        assert await cog._link(guild, {**source, "world": "Elsewhere"}) == "https://discord.com/channels/7/82/55"
+        # Two in the same world: again the one with the message. None has it: no link, not a wrong one.
+        twin = Place(83, "Saltmere", holds={55})
+        guild.text_channels = [first, right, twin]
+        assert await cog._link(guild, source) == "https://discord.com/channels/7/83/55"
+        guild.text_channels = [first, right]
+        assert await cog._link(guild, {**source, "world": ""}) == ""
+    run(go())
 
 
 def test_a_role_lets_other_people_check_but_not_see_restricted_notes_or_start_over(docs, sheet):

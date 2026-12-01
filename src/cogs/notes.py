@@ -407,15 +407,43 @@ class Notes(commands.GroupCog, name="notes"):
             "`/status` shows how far along it is, and I send you a direct message when it is done.", ephemeral=True)
 
     # --- checking the notes by sample ------------------------------------------
-    def _link(self, guild, source: dict | None) -> str:
-        """A link to the first message a note was read from, where the channel can still be found by name."""
+    async def _link(self, guild, source: dict | None) -> str:
+        """A link to the first message a note was read from, where the channel can still be found by name.
+
+        Several channels can share a name, one in each channel group. Then
+        the one in the group named for the note's world is meant; failing
+        that, the one that holds the message. No link is better than a link
+        to the wrong channel.
+        """
         if guild is None or not source or not source.get("first"):
             return ""
-        places = [*getattr(guild, "text_channels", []), *getattr(guild, "threads", [])]
-        place = discord.utils.get(places, name=source.get("source"))
-        return f"https://discord.com/channels/{guild.id}/{place.id}/{source['first']}" if place else ""
+        places = [place for place in [*getattr(guild, "text_channels", []), *getattr(guild, "threads", [])]
+                  if place.name == source.get("source")]
+        if len(places) > 1:
+            world = str(source.get("world") or "").casefold()
+            there = [place for place in places if world and self._group(place).casefold() == world]
+            places = there if len(there) == 1 else [
+                place for place in [await self._holding(there or places, source["first"])] if place is not None]
+        return f"https://discord.com/channels/{guild.id}/{places[0].id}/{source['first']}" if places else ""
 
-    def _next_card(self, i: Interaction, name: str, before: str = "") -> tuple[str, discord.ui.View | None]:
+    @staticmethod
+    def _group(place) -> str:
+        """The name of the channel group a channel is in, or a thread's channel is in."""
+        category = getattr(place, "category", None) or getattr(getattr(place, "parent", None), "category", None)
+        return str(getattr(category, "name", "") or "")
+
+    @staticmethod
+    async def _holding(places: list, message_id: int):
+        """Which of these channels has the message, or None if none does or none will say."""
+        for place in places:
+            try:
+                await place.fetch_message(message_id)
+            except (discord.HTTPException, AttributeError):
+                continue
+            return place
+        return None
+
+    async def _next_card(self, i: Interaction, name: str, before: str = "") -> tuple[str, discord.ui.View | None]:
         """The next note to judge, with its buttons; or the results, when there is none left."""
         # Only a moderator is shown a restricted note.
         note = check.draw(self.docs, name, open_only=not access.is_moderator(self.bot, i))
@@ -427,7 +455,7 @@ class Notes(commands.GroupCog, name="notes"):
         text = "\n".join(filter(None, [
             f"-# {before}" if before else "",
             f"**Check a note** ({count} checked so far" + (f", on {name} only" if name else "") + ")",
-            check.card(note, source, self._link(i.guild, source)),
+            check.card(note, source, await self._link(i.guild, source)),
         ]))
         return text[:1900], CheckView(self, i.user.id, note, name)
 
@@ -437,7 +465,7 @@ class Notes(commands.GroupCog, name="notes"):
             await i.response.send_message("-# You do not have permission to do that.", ephemeral=True)
             return
         done = check.record(self.docs, note, verdict, i.user.id)
-        text, view = self._next_card(i, name, before=done)
+        text, view = await self._next_card(i, name, before=done)
         await i.response.edit_message(content=text, view=view, allowed_mentions=discord.AllowedMentions.none())
 
     @app_commands.command(name="check", description="Judge notes picked at random, to learn how good the notes are without reading them all.")
@@ -464,7 +492,7 @@ class Notes(commands.GroupCog, name="notes"):
                 f"-# Put away {put_away} verdicts. The next `/notes check` starts a new count; notes already "
                 "judged can come up again.", ephemeral=True)
         else:
-            text, view = self._next_card(i, name)
+            text, view = await self._next_card(i, name)
             if view is None:
                 await i.response.send_message(text, ephemeral=True)
             else:
