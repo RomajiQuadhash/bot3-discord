@@ -441,6 +441,27 @@ of them.
 To compare two models, run a check after each has taken the notes and set
 the two results side by side.
 
+**Letting other people help.** You cannot judge notes on characters that
+are not yours. Make a role on the server, give it to the people you trust
+with this, and name it in `settings.local.toml`:
+
+```toml
+[notes]
+check_role = "the role's name"
+```
+
+Restart the bot. People with the role can use `/notes check`, with a name
+or without, and see the results. They get nothing else under `/notes`.
+
+- Ask them to give a name, `/notes check name: <their character>`, so that
+  what comes up is something they can judge. On anything else, *Not sure*
+  is the honest answer and counts neither way.
+- They can remove a note they judge wrong. Each verdict is kept with who
+  gave it, and `/notes removed` and `/notes restore` bring a note back.
+- They are never shown a restricted note. Those stay with the moderators.
+- Only a moderator can start the count over.
+- Their verdicts and yours go into the one estimate.
+
 ### Comparing two note-takers on a sample
 
 Before a model takes all the notes, it can take a few into a folder of its

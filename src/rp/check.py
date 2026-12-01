@@ -72,11 +72,20 @@ def judged(docs: DocsStore) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def draw(docs: DocsStore, name: str = "", rng: random.Random | None = None) -> Note | None:
-    """A note chosen at random from those not judged yet, or None when there is none left."""
+def draw(docs: DocsStore, name: str = "", rng: random.Random | None = None, open_only: bool = False) -> Note | None:
+    """A note chosen at random from those not judged yet, or None when there is none left.
+
+    With `open_only`, a restricted note is never drawn: neither one marked
+    so on its sheet, nor one the source log says was read from a restricted
+    place. That is for a person who is not a moderator.
+    """
     seen = {(entry["file"], entry["fact"]) for entry in judged(docs)}
     left = [note for note in pool(docs, name) if note.key not in seen]
-    return (rng or random).choice(left) if left else None
+    if not open_only:
+        return (rng or random).choice(left) if left else None
+    left = [note for note in left if not content.is_marked(note.text)]
+    (rng or random).shuffle(left)
+    return next((note for note in left if not (source_of(docs, note) or {}).get("restricted")), None)
 
 
 def source_of(docs: DocsStore, note: Note) -> dict | None:

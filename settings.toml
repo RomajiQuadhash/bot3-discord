@@ -258,6 +258,17 @@ mark_with_model = false
 # What the model is told counts as restricted, when it does the marking.
 restricted_means = "sexually explicit material, or graphic depictions of gore or torture"
 
+[notes]
+# /notes check shows a note picked at random and asks whether it is right.
+# Moderators can always use it. To let other people help, for the characters
+# that are theirs, name a server role here: anyone with that role may use
+# /notes check, and nothing else under /notes. They can remove a note they
+# judge wrong (/notes removed and /notes restore bring one back), they are
+# never shown a restricted note, and they cannot start the count over.
+# Empty: moderators only. A role name belongs to your server, so set it in
+# settings.local.toml, which is not committed.
+check_role = ""
+
 [discuss]
 # /discuss answers a plain question from the bot's notes, out of character.
 # Who may ask: "everyone", or "moderators" (people with Manage Messages).

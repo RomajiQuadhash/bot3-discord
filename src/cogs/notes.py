@@ -63,6 +63,14 @@ class Notes(commands.GroupCog, name="notes"):
         await i.response.send_message("-# You do not have permission to do that.", ephemeral=True)
         return True
 
+    def _checker(self, i: Interaction) -> bool:
+        """A moderator, or a person with the role the owner named for checking notes. That role gives nothing else."""
+        if access.is_moderator(self.bot, i):
+            return True
+        wanted = str(getattr(getattr(getattr(self.bot, "settings", None), "notes", None), "check_role", "") or "")
+        held = {str(getattr(role, "name", "")).casefold() for role in getattr(i.user, "roles", [])}
+        return bool(wanted.strip()) and wanted.strip().casefold() in held
+
     async def _names(self, i: Interaction, current: str):
         if access.in_dm(i):
             return []  # nothing here works in a direct message, so nothing is offered
@@ -409,7 +417,8 @@ class Notes(commands.GroupCog, name="notes"):
 
     def _next_card(self, i: Interaction, name: str, before: str = "") -> tuple[str, discord.ui.View | None]:
         """The next note to judge, with its buttons; or the results, when there is none left."""
-        note = check.draw(self.docs, name)
+        # Only a moderator is shown a restricted note.
+        note = check.draw(self.docs, name, open_only=not access.is_moderator(self.bot, i))
         if note is None:
             done = "There is nothing left to check" + (f" on {name}." if name else ": every note I took has a verdict.")
             return "\n".join(filter(None, [before, done, check.report(self.docs)]))[:1900], None
@@ -424,7 +433,7 @@ class Notes(commands.GroupCog, name="notes"):
 
     async def judge(self, i: Interaction, note: check.Note, verdict: str, name: str) -> None:
         """Keep one verdict and put the next note in front of the person."""
-        if not access.is_moderator(self.bot, i):
+        if not self._checker(i):
             await i.response.send_message("-# You do not have permission to do that.", ephemeral=True)
             return
         done = check.record(self.docs, note, verdict, i.user.id)
@@ -440,7 +449,12 @@ class Notes(commands.GroupCog, name="notes"):
     @app_commands.choices(action=[app_commands.Choice(name="results", value="results"),
                                   app_commands.Choice(name="start over", value="start over")])
     async def check_notes(self, i: Interaction, name: str = "", action: app_commands.Choice[str] | None = None) -> None:
-        if await self._denied(i):
+        if await access.server_only(i):
+            return
+        starting_over = action is not None and action.value != "results"
+        # Checking is open to the people the owner named for it. Putting the verdicts away is not.
+        if not (access.is_moderator(self.bot, i) if starting_over else self._checker(i)):
+            await i.response.send_message("-# You do not have permission to do that.", ephemeral=True)
             return
         if action is not None and action.value == "results":
             await i.response.send_message(check.report(self.docs)[:1900], ephemeral=True)

@@ -159,6 +159,54 @@ def test_a_link_leads_to_the_messages_a_note_was_read_from(docs, sheet):
     assert cog._link(None, source) == "" and cog._link(guild, None) == ""
 
 
+def test_a_role_lets_other_people_check_but_not_see_restricted_notes_or_start_over(docs, sheet):
+    async def go():
+        on_file(docs, sheet)
+        cog = cog_for(docs)
+        cog.bot.settings = SimpleNamespace(notes=SimpleNamespace(check_role="Note Checker"))
+
+        def helper():
+            i = Interaction(Channel(1))
+            i.user.roles = [SimpleNamespace(name="everyone"), SimpleNamespace(name="note checker")]
+            return i
+
+        i = helper()
+        await notes_cog.Notes.check_notes.callback(cog, i, name="Wren")
+        assert i.private and i.text.startswith("**Check a note**")
+        seen, view = [i.view.note.text], i.view
+        press = helper()
+        await view.children[1].callback(press)  # Wrong: remove it
+        assert press.edits[-1]["content"].startswith("-# Marked wrong and removed.")
+        seen.append(press.edits[-1]["view"].note.text)
+        last = helper()
+        await press.edits[-1]["view"].children[0].callback(last)
+        assert last.edits[-1]["view"] is None, "the restricted note is not offered"
+        assert sorted(seen) == ["Wren keeps the lighthouse.", "Wren sold a brass key."]
+        assert {entry["by"] for entry in check.judged(docs)} == {str(i.user.id)}
+
+        await notes_cog.Notes.check_notes.callback(cog, i, action=SimpleNamespace(value="results"))
+        assert i.text.startswith("**Notes checked:** 2 of the")
+        await notes_cog.Notes.check_notes.callback(cog, i, action=SimpleNamespace(value="start over"))
+        assert i.text == "-# You do not have permission to do that." and len(check.judged(docs)) == 2
+
+        # A note the source log calls restricted is kept back too, marked on the sheet or not.
+        text = docs.character_sheet("Wren").replace(MARK, "")
+        (docs.root / "characters" / "wren.md").write_text(text, encoding="utf-8")
+        assert check.draw(docs, "Wren", open_only=True) is None and check.draw(docs, "Wren").text == "Wren owes the chandler."
+
+        # Without the role, or with no role named, a member may not.
+        stranger = Interaction(Channel(1))
+        stranger.user.roles = [SimpleNamespace(name="everyone")]
+        await notes_cog.Notes.check_notes.callback(cog, stranger)
+        assert stranger.text == "-# You do not have permission to do that."
+        cog.bot.settings.notes.check_role = ""
+        refused = helper()
+        refused.user.roles.append(SimpleNamespace(name=""))
+        await notes_cog.Notes.check_notes.callback(cog, refused)
+        assert refused.text == "-# You do not have permission to do that."
+    run(go())
+
+
 def test_results_and_starting_over_from_the_command_and_only_moderators_may_judge(docs, sheet):
     async def go():
         on_file(docs, sheet)
