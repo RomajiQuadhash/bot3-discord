@@ -87,6 +87,62 @@ def test_a_note_records_the_id_of_the_channel_it_came_from(docs, collator_cfg):
     assert cog._since(first, SimpleNamespace(id=9, name="elsewhere")) is None
 
 
+def test_notes_from_before_ids_were_recorded_are_given_their_channels(docs, collator_cfg):
+    import discord
+
+    class Place:
+        def __init__(self, id, name, group="", holds=()):
+            self.id, self.name, self.group, self.holds, self.asked = id, name, group, set(holds), 0
+
+        async def fetch_message(self, message_id):
+            self.asked += 1
+            if message_id not in self.holds:
+                raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "unknown message")
+
+    async def go():
+        alone = Place(1, "lighthouse", "Saltmere")
+        south, north = Place(2, "harbour", "Saltmere"), Place(3, "harbour", "Northmere")
+        # Description channels: their groups are not worlds, so only the message says which.
+        bios_a, bios_b = Place(4, "bios", "Zero", holds={70}), Place(5, "bios", "One", holds={81, 95})
+        cog = collation_cog.Collation.__new__(collation_cog.Collation)
+        cog.docs, cog.logger, cog._running = docs, logging.getLogger("test"), asyncio.Lock()
+        cog._job, cog._job_detail, cog._job_since = "", "", 0.0
+        cog.bot = SimpleNamespace(world_of=lambda place: place.group if place.name != "bios" else "")
+        cog._sources = lambda: {"canon": [10], "lore": [20]}
+        cog._names_of = lambda place: (place.name, "", place.group)
+
+        async def expand(channel_id):
+            return [bios_a, bios_b] if channel_id == 10 else [alone, south, north]
+
+        cog._expand = expand
+        log = docs.root / "state" / "provenance.jsonl"
+        entries = [
+            {"fact": "a", "source": "lighthouse", "world": "Saltmere", "first": 11, "last": 12},
+            {"fact": "b", "source": "harbour", "world": "northmere", "first": 21, "last": 22},
+            {"fact": "c", "source": "bios", "world": "", "first": 70, "last": 71},
+            {"fact": "d", "source": "bios", "world": "", "first": 70, "last": 71},
+            {"fact": "e", "source": "bios", "world": "", "first": 80, "last": 81},  # its first message is gone
+            {"fact": "f", "source": "bios", "world": "", "first": 60, "last": 61},  # both are gone
+            {"fact": "g", "source": "a-channel-that-is-gone", "world": "", "first": 5, "last": 6},
+            {"fact": "h", "source": "harbour", "world": "Saltmere", "first": 31, "last": 32, "channel": 777},
+        ]
+        log.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+
+        said = await cog.fill_in_channels()
+        assert said == ("Recorded the channel for 5 note sources that had only a channel's name; "
+                        "for 1 the channel could not be told.")
+        after = {entry["fact"]: entry.get("channel") for entry in map(json.loads, log.read_text(encoding="utf-8").splitlines())}
+        assert after == {"a": 1, "b": 3, "c": 4, "d": 4, "e": 5, "f": 0, "g": None, "h": 777}
+        assert alone.asked == south.asked == north.asked == 0, "a name or a world settled those without asking"
+        assert (docs.root / "state" / "provenance-before-channel-ids.jsonl").read_text(encoding="utf-8").count('"channel"') == 1
+
+        # Nothing left to find is nothing done: the one tried and not found is not asked about again.
+        asked = bios_a.asked, bios_b.asked
+        cog._sources = lambda: {"canon": [10], "lore": []}
+        assert await cog.fill_in_channels() == "" and (bios_a.asked, bios_b.asked) == asked
+    run(go())
+
+
 # --- putting a rebuild into the live notes ---------------------------------------------------------
 def test_a_full_rebuild_replaces_what_was_seen_in_roleplay_and_keeps_the_owners_notes():
     live = {OWNER_NOTES: "- Mine.", CANON_NOTES: "- Old canon.", OBSERVED: f"- Seen once.\n- {MARK}Seen and restricted.\n- From an art channel."}

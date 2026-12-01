@@ -138,7 +138,7 @@ of it is ever committed.
 | `state/sample.json` | The sample asked for and not yet finished, so a restart carries on with it | `Collation.start_sample`, `_carry_on_sample` |
 | `_superseded/` | Sheets as they were before each bulk change, and merged-away sheets | `Collation._backup_sheets`, `merge_sheets` |
 | `state/checkpoint.json` | Last message read in each channel and thread | `Collator.save_checkpoint` |
-| `state/provenance.jsonl` | Which channel each note came from: its name, its ID, the world, and the first and last message read | `Collator._record_origin` |
+| `state/provenance.jsonl` | Which channel each note came from: its name, its ID, the world, and the first and last message read | `Collator._record_origin`; `Collation.fill_in_channels` adds the ID to older entries |
 | `state/players.json` | Names of the people who post, for stripping player tags | `Collation._save_players` |
 | `state/rules-applied.json` | The channel rules already applied, to spot changes | `Collation.apply_rule_changes` |
 | `state/restricted-applied.json` | Which rules were restricted when notes were last marked | `Collator.apply_restrictions` |

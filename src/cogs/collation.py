@@ -114,6 +114,7 @@ class Collation(commands.Cog):
             await self._carry_on_sample()  # one that a restart interrupted
             await self.apply_rule_changes()
             await self.apply_restrictions()
+            await self.fill_in_channels()
             await self.review_content()
             self._hold_back_descriptions()
         except Exception:
@@ -1120,6 +1121,94 @@ class Collation(commands.Cog):
                 "tidy-report.md, and a mark can be lifted with /notes restrict."
             )
         return summary
+
+    async def fill_in_channels(self) -> str:
+        """Give notes taken before channel IDs were recorded the ID of the channel they came from. Uses no model.
+
+        Such a note has its channel's name, its world and the messages it
+        was read from. A name that only one channel has settles it. Of
+        several with one name, the one in the group named for the note's
+        world is meant; failing that, the one that holds the message. A
+        source whose channel cannot be told is marked as tried, with no ID,
+        and is not looked for again.
+        """
+        log = self.docs.root / "state" / "provenance.jsonl"
+
+        def waiting() -> list[dict]:
+            if not log.exists():
+                return []
+            entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
+            return [entry for entry in entries if "channel" not in entry and entry.get("source")]
+
+        def key(entry: dict) -> tuple:
+            return entry.get("source"), entry.get("world") or "", entry.get("first")
+
+        if not waiting():
+            return ""
+        async with self._running:
+            self._begin("Finding which channel each note came from")
+            places: dict[str, dict[int, object]] = {}
+            for channel_ids in self._sources().values():
+                for channel_id in channel_ids:
+                    for source in await self._expand(channel_id):
+                        places.setdefault(source.name, {})[source.id] = source
+            todo = waiting()
+            answers: dict[tuple, int] = {}
+            held: dict[tuple, int] = {}  # (name, message) -> the channel that has it, or 0
+            for done, entry in enumerate(todo, 1):
+                if key(entry) in answers:
+                    continue
+                named = list(places.get(entry["source"], {}).values())
+                if not named:
+                    continue  # no channel of that name was found this time: left for another day
+                if len(named) > 1:
+                    world = normalise(entry.get("world") or "")
+                    there = [p for p in named if world and world in {
+                        normalise(self.bot.world_of(p) or ""), normalise(self._names_of(p)[2])}]
+                    if len(there) == 1:
+                        named = there
+                    else:
+                        asked = (entry["source"], entry.get("first"))
+                        if asked not in held:
+                            held[asked] = await self._which_holds(there or named, entry.get("first"), entry.get("last"))
+                        answers[key(entry)] = held[asked]
+                        self._job_detail = f"{done} of {len(todo)} sources looked up."
+                        continue
+                answers[key(entry)] = named[0].id
+            # The log is read again and written in one go, with nothing awaited in
+            # between, so a note filed while channels were being asked is not lost.
+            lines, filled, unknown = [], 0, 0
+            for line in log.read_text(encoding="utf-8").splitlines():
+                entry = json.loads(line) if line.strip() else None
+                if entry is not None and "channel" not in entry and key(entry) in answers:
+                    entry["channel"] = answers[key(entry)]
+                    filled, unknown = filled + bool(entry["channel"]), unknown + (not entry["channel"])
+                    line = json.dumps(entry, ensure_ascii=False)
+                lines.append(line)
+            if filled or unknown:
+                kept = log.with_name("provenance-before-channel-ids.jsonl")
+                if not kept.exists():
+                    shutil.copy2(log, kept)
+                fresh = log.with_name("provenance.jsonl.new")
+                fresh.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                fresh.replace(log)
+        if not (filled or unknown):
+            return ""
+        summary = (f"Recorded the channel for {filled} note sources that had only a channel's name"
+                   + (f"; for {unknown} the channel could not be told." if unknown else "."))
+        self.logger.info(summary)
+        return summary
+
+    async def _which_holds(self, places: list, *message_ids) -> int:
+        """The ID of the one channel among these that has any of the messages, or 0."""
+        for message_id in filter(None, message_ids):
+            for place in places:
+                try:
+                    await place.fetch_message(message_id)
+                except (discord.HTTPException, AttributeError):
+                    continue
+                return place.id
+        return 0
 
     async def apply_restrictions(self) -> str:
         """Bring the restricted marks on filed notes in line with the channel rules. Uses no model."""
