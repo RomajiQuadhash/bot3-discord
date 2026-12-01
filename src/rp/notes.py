@@ -292,6 +292,29 @@ def remove_text(docs: DocsStore, file: str, section: str, text: str, reason: str
     return True
 
 
+def reword_text(docs: DocsStore, file: str, section: str, old: str, new: str) -> str | None:
+    """Replace one of the bot's notes, found by its file and its words, with a person's wording.
+
+    As edit_note does by number: the old wording is removed and remembered,
+    so it does not return, and the new one is kept with the owner's notes.
+    Returns the new wording, or None if nothing was changed.
+    """
+    path = docs.root / file
+    # A restricted note that is reworded stays restricted.
+    new = content.keep_mark(old, " ".join(new.split()))
+    if not content.plain(new) or new == old or not path.exists():
+        return None
+    title = parse_sheet(path.read_text(encoding="utf-8"))[0]
+    index = _take(path, section, old)
+    if index is None:
+        return None
+    _reject(docs, file, section, old, f"reworded as: {new}")
+    _put(path, title, OWNER_NOTES, new)
+    _log(docs, "edit", file=file, old=old, new=new)
+    _remember(docs, {"action": "edit", "file": file, "section": section, "old": old, "new": new, "index": index})
+    return new
+
+
 def restrict_notes(
     docs: DocsStore, viewer, name: str, numbers: list[int], restricted: bool = True
 ) -> tuple[list[tuple[int, str]], list[int]]:

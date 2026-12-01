@@ -84,6 +84,32 @@ def test_other_verdicts_leave_the_note_where_it_is(docs, sheet):
     assert [entry["verdict"] for entry in check.judged(docs)] == ["misfiled", "unsure", "right"]
 
 
+def test_an_incomplete_note_counts_against_the_notes_and_can_be_completed(docs, sheet):
+    on_file(docs, sheet)
+    assert check.record(docs, note(docs, "lighthouse"), check.INCOMPLETE).startswith("Marked incomplete. It stays as it is")
+    assert "lighthouse" in parse_sheet(docs.character_sheet("Wren"))[1][CANON_NOTES]
+
+    said = check.record(docs, note(docs, "chandler"), check.INCOMPLETE, by=OWNER,
+                        completed="  Wren owes the chandler\nfor forty fathoms of rope. ")
+    assert said.startswith("Marked incomplete, and completed in your words.")
+    wren = parse_sheet(docs.character_sheet("Wren"))[1]
+    # The person's wording is kept with the owner's notes, still restricted, and the old one will not be filed again.
+    assert f"- {MARK}Wren owes the chandler for forty fathoms of rope." in wren[OWNER_NOTES].splitlines()
+    assert "chandler" not in wren[OBSERVED]
+    rejected = [json.loads(line) for line in (docs.root / "state" / "rejected.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert rejected[-1]["fact"] == f"{MARK}Wren owes the chandler." and rejected[-1]["reason"].startswith("reworded as:")
+    assert check.judged(docs)[-1]["now"] == "Wren owes the chandler for forty fathoms of rope."
+    assert all("forty fathoms" not in n.text for n in check.pool(docs)), "a person's wording is not drawn to be checked"
+
+    check.record(docs, note(docs, "threes"), check.RIGHT)
+    text = check.report(docs)
+    assert "Right: 1. Wrong: 0. True but on the wrong sheet: 0. Incomplete: 2 (1 completed)." in text
+    assert "about 67% of my notes have something wrong" in text
+
+    from rp import notes
+    assert notes.undo(docs) and "- " + MARK + "Wren owes the chandler." in docs.character_sheet("Wren")
+
+
 # --- what the verdicts say ---------------------------------------------------------------------
 def test_the_range_narrows_as_more_are_checked():
     few, many = check.interval(2, 10), check.interval(20, 100)
@@ -104,7 +130,7 @@ def test_the_results_estimate_the_whole_from_the_part(docs, sheet):
     text = check.report(docs)
     # The wrong one is off the sheet now, so four are on file; the undecided one counts neither way.
     assert "**Notes checked:** 4 of the 4 I took" in text
-    assert "Right: 2. Wrong: 1. True but on the wrong sheet: 1. Left undecided: 1." in text
+    assert "Right: 2. Wrong: 1. True but on the wrong sheet: 1. Incomplete: 0. Left undecided: 1." in text
     assert "about 50% of my notes have something wrong" in text and "very likely between" in text
     assert "from the descriptions: 0 of 2 not right; seen in roleplay: 2 of 2 not right." in text
     assert "Under 30 checked" in text
@@ -130,7 +156,8 @@ def test_the_command_shows_a_note_with_buttons_and_each_press_brings_the_next(do
         await notes_cog.Notes.check_notes.callback(cog, i, name="Wren")
         assert i.private and i.text.startswith("**Check a note** (0 checked so far, on Wren only)")
         labels = [item.label for item in i.view.children]
-        assert labels == ["Right", "Wrong: remove it", "True, wrong sheet", "Not sure", "Stop and show results"]
+        assert labels == ["Right", "Wrong: remove it", "True, wrong sheet", "Incomplete", "Complete it", "Not sure",
+                          "Stop and show results"]
 
         seen, view = [i.view.note.text], i.view
         for _ in range(2):
@@ -146,6 +173,42 @@ def test_the_command_shows_a_note_with_buttons_and_each_press_brings_the_next(do
         await view.children[1].callback(last)  # Wrong: remove it
         assert last.edits[-1]["view"] is None and "There is nothing left to check on Wren." in last.edits[-1]["content"]
         assert "**Notes checked:** 3 of the" in last.edits[-1]["content"]
+    run(go())
+
+
+def test_complete_it_opens_a_box_with_the_note_and_closing_it_changes_nothing(docs, sheet):
+    async def go():
+        on_file(docs, sheet)
+        cog = cog_for(docs)
+        i = Interaction(Channel(1), moderator=True)
+        await notes_cog.Notes.check_notes.callback(cog, i, name="Marsh Hound")
+        view = i.view
+        complete = next(item for item in view.children if item.label == "Complete it")
+
+        press = Interaction(Channel(1), moderator=True)
+        await complete.callback(press)
+        form = press.modal
+        assert form.title == "Complete this note" and form.wording.default == "Marsh Hounds hunt in threes."
+        # Closed without sending: nothing was asked of the bot, so nothing is on record and the buttons still stand.
+        assert check.judged(docs) == [] and press.edits == []
+
+        # Sent back as it was: no verdict, and the same note again.
+        same = Interaction(Channel(1), moderator=True)
+        await cog.judge(same, view.note, check.INCOMPLETE, "Marsh Hound", completed="Marsh Hounds hunt in threes. ")
+        assert same.edits[-1]["content"].startswith("-# Nothing was changed, so no verdict was kept.\n**Check a note**")
+        assert same.edits[-1]["view"].note == view.note and check.judged(docs) == []
+
+        # Filled in and sent.
+        sent = Interaction(Channel(1), moderator=True)
+        form.wording._value = "Marsh Hounds hunt in threes, and only after dusk."
+        await form.on_submit(sent)
+        assert sent.edits[-1]["content"].startswith("Marked incomplete, and completed in your words.")
+        assert "There is nothing left to check on Marsh Hound." in sent.edits[-1]["content"]
+        assert "only after dusk" in docs.species_sheet("Marsh Hound")
+
+        stranger = Interaction(Channel(1))
+        await complete.callback(stranger)
+        assert stranger.modal is None and stranger.text == "-# You do not have permission to do that."
     run(go())
 
 

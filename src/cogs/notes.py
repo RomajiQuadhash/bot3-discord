@@ -15,7 +15,7 @@ from discord.ext import commands
 
 import access
 import sharing
-from rp import check, notes
+from rp import check, content, notes
 from rp.collate import SPECIES_FILE, Collator
 from rp.docs import DocsStore, alias_key
 from settings import resolve_path
@@ -31,12 +31,19 @@ class CheckView(discord.ui.View):
             ("Right", check.RIGHT, discord.ButtonStyle.success),
             ("Wrong: remove it", check.WRONG, discord.ButtonStyle.danger),
             ("True, wrong sheet", check.MISFILED, discord.ButtonStyle.secondary),
-            ("Not sure", check.UNSURE, discord.ButtonStyle.secondary),
+            ("Incomplete", check.INCOMPLETE, discord.ButtonStyle.secondary),
         ):
             button = discord.ui.Button(label=label, style=style)
             button.callback = self._judging(verdict)
             self.add_item(button)
-        stop = discord.ui.Button(label="Stop and show results", style=discord.ButtonStyle.primary, row=1)
+        # Incomplete, and put right on the spot: a box opens with the note in it.
+        complete = discord.ui.Button(label="Complete it", style=discord.ButtonStyle.primary)
+        complete.callback = self._complete
+        self.add_item(complete)
+        unsure = discord.ui.Button(label="Not sure", style=discord.ButtonStyle.secondary, row=1)
+        unsure.callback = self._judging(check.UNSURE)
+        self.add_item(unsure)
+        stop = discord.ui.Button(label="Stop and show results", style=discord.ButtonStyle.secondary, row=1)
         stop.callback = self._stop
         self.add_item(stop)
 
@@ -45,8 +52,34 @@ class CheckView(discord.ui.View):
             await self.cog.judge(i, self.note, verdict, self.name)
         return callback
 
+    async def _complete(self, i: Interaction) -> None:
+        if not self.cog._checker(i):
+            await i.response.send_message("-# You do not have permission to do that.", ephemeral=True)
+            return
+        # Closing the box without sending it leaves this note and its buttons as they are.
+        await i.response.send_modal(CompleteForm(self.cog, self.note, self.name))
+
     async def _stop(self, i: Interaction) -> None:
         await i.response.edit_message(content=check.report(self.cog.docs)[:1900], view=None)
+
+
+class CompleteForm(discord.ui.Modal):
+    """A box holding an incomplete note as it stands, for a person to fill in what it leaves out."""
+
+    def __init__(self, cog: "Notes", note: check.Note, name: str) -> None:
+        super().__init__(title="Complete this note")
+        self.cog, self.note, self.name = cog, note, name
+        self.wording = discord.ui.TextInput(
+            label=f"The note on {note.title}, completed"[:45],
+            style=discord.TextStyle.paragraph,
+            default=content.plain(note.text)[:4000],
+            max_length=4000,
+            required=True,
+        )
+        self.add_item(self.wording)
+
+    async def on_submit(self, i: Interaction) -> None:
+        await self.cog.judge(i, self.note, check.INCOMPLETE, self.name, completed=self.wording.value or "")
 
 
 class Notes(commands.GroupCog, name="notes"):
@@ -447,10 +480,12 @@ class Notes(commands.GroupCog, name="notes"):
             return place
         return None
 
-    async def _next_card(self, i: Interaction, name: str, before: str = "") -> tuple[str, discord.ui.View | None]:
-        """The next note to judge, with its buttons; or the results, when there is none left."""
+    async def _next_card(
+        self, i: Interaction, name: str, before: str = "", note: check.Note | None = None
+    ) -> tuple[str, discord.ui.View | None]:
+        """The next note to judge, with its buttons; or the results, when there is none left. `note`: this one again."""
         # Only a moderator is shown a restricted note.
-        note = check.draw(self.docs, name, open_only=not access.is_moderator(self.bot, i))
+        note = note or check.draw(self.docs, name, open_only=not access.is_moderator(self.bot, i))
         if note is None:
             done = "There is nothing left to check" + (f" on {name}." if name else ": every note I took has a verdict.")
             return "\n".join(filter(None, [before, done, check.report(self.docs)]))[:1900], None
@@ -463,13 +498,21 @@ class Notes(commands.GroupCog, name="notes"):
         ]))
         return text[:1900], CheckView(self, i.user.id, note, name)
 
-    async def judge(self, i: Interaction, note: check.Note, verdict: str, name: str) -> None:
-        """Keep one verdict and put the next note in front of the person."""
+    async def judge(self, i: Interaction, note: check.Note, verdict: str, name: str, completed: str | None = None) -> None:
+        """Keep one verdict and put the next note in front of the person.
+
+        `completed` is the note as a person filled it in. Sent back as it
+        was, nothing was completed: no verdict is kept, and the same note is
+        shown again to be judged.
+        """
         if not self._checker(i):
             await i.response.send_message("-# You do not have permission to do that.", ephemeral=True)
             return
-        done = check.record(self.docs, note, verdict, i.user.id)
-        text, view = await self._next_card(i, name, before=done)
+        if completed is not None and " ".join(completed.split()) in ("", content.plain(note.text)):
+            text, view = await self._next_card(i, name, before="Nothing was changed, so no verdict was kept.", note=note)
+        else:
+            done = check.record(self.docs, note, verdict, i.user.id, completed or "")
+            text, view = await self._next_card(i, name, before=done)
         await i.response.edit_message(content=text, view=view, allowed_mentions=discord.AllowedMentions.none())
 
     @app_commands.command(name="check", description="Judge notes picked at random, to learn how good the notes are without reading them all.")

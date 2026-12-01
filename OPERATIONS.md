@@ -422,8 +422,15 @@ of them.
   has no source on record, and says so.
 - **The verdicts.** *Right*. *Wrong: remove it* takes the note off the
   sheet for good, as `/notes remove` does, and `/notes undo` puts it back.
-  *True, wrong sheet* leaves it where it is for you to move. *Not sure*
-  counts neither way.
+  *True, wrong sheet* leaves it where it is for you to move. *Incomplete*
+  is for a note that is true as far as it goes but leaves out what
+  matters ("Wren believes in the old gods" of which nothing is said); it
+  stays as it is and counts as not right. *Not sure* counts neither way.
+- **Complete it** is *Incomplete* with the cure. A box opens holding the
+  note as it stands. Fill in what is missing and send it: your wording
+  replaces the note, as `/notes edit` would, and `/notes undo` brings the
+  old one back. Close the box, or send it unchanged, and you are back at
+  the buttons with no verdict kept.
 - **Every note has the same chance** of coming up, and none comes up
   twice. That is what makes the result fair: do not skip the dull ones.
 - **The result.** `/notes check action: results` gives the share not

@@ -25,8 +25,8 @@ from rp.docs import DocsStore
 
 # The notes the bot took itself. A person's own notes are not checked.
 CHECKED = (CANON_NOTES, OBSERVED)
-RIGHT, WRONG, MISFILED, UNSURE = "right", "wrong", "misfiled", "unsure"
-VERDICTS = (RIGHT, WRONG, MISFILED, UNSURE)
+RIGHT, WRONG, MISFILED, INCOMPLETE, UNSURE = "right", "wrong", "misfiled", "incomplete", "unsure"
+VERDICTS = (RIGHT, WRONG, MISFILED, INCOMPLETE, UNSURE)
 FOLDERS = ("characters", "species", "worlds")
 
 
@@ -103,19 +103,32 @@ def source_of(docs: DocsStore, note: Note) -> dict | None:
     return found
 
 
-def record(docs: DocsStore, note: Note, verdict: str, by: int | str = "") -> str:
-    """Keep a verdict on a note. A note judged wrong is also removed, as /notes remove would. Returns what was done."""
+def record(docs: DocsStore, note: Note, verdict: str, by: int | str = "", completed: str = "") -> str:
+    """Keep a verdict on a note. Returns what was done.
+
+    A note judged wrong is also removed, as /notes remove would. A note
+    judged incomplete can come with `completed`, the note as the person
+    filled it in: that takes its place, as /notes edit would.
+    """
     if verdict not in VERDICTS:
         raise ValueError(verdict)
     entry = {"file": note.file, "section": note.section, "fact": content.plain(note.text), "verdict": verdict,
              "at": time.strftime("%Y-%m-%d %H:%M"), "by": str(by)}
+    now = None
+    if verdict == INCOMPLETE and completed.strip():
+        now = notes_tools.reword_text(docs, note.file, note.section, note.text, completed)
+        if now:
+            entry["now"] = content.plain(now)
     with open(_log(docs), "a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     if verdict == WRONG:
         gone = notes_tools.remove_text(docs, note.file, note.section, note.text, "found wrong in a check")
         return "Marked wrong and removed. `/notes undo` puts it back." if gone else "Marked wrong. It was no longer on the sheet."
+    if verdict == INCOMPLETE and now:
+        return "Marked incomplete, and completed in your words. `/notes undo` brings the earlier wording back."
     return {
         RIGHT: "Marked right.",
+        INCOMPLETE: "Marked incomplete. It stays as it is; **Complete it** or `/notes edit` fills it in.",
         MISFILED: "Marked as true but on the wrong sheet. It stays where it is; `/notes move` puts it right.",
         UNSURE: "Left undecided. It does not count either way.",
     }[verdict]
@@ -141,8 +154,9 @@ def tally(docs: DocsStore) -> dict:
         if verdict != UNSURE and entry.get("section") in by_section:
             by_section[entry["section"]][1] += 1
             by_section[entry["section"]][0] += verdict != RIGHT
-    decided = counts[RIGHT] + counts[WRONG] + counts[MISFILED]
-    return {"counts": counts, "decided": decided, "bad": counts[WRONG] + counts[MISFILED],
+    decided = counts[RIGHT] + counts[WRONG] + counts[MISFILED] + counts[INCOMPLETE]
+    return {"counts": counts, "decided": decided, "bad": decided - counts[RIGHT],
+            "completed": sum(bool(entry.get("now")) for entry in judged(docs)),
             "by_section": by_section, "on_file": len(pool(docs))}
 
 
@@ -160,7 +174,8 @@ def report(docs: DocsStore) -> str:
     low, high = interval(bad, decided)
     lines = [
         f"**Notes checked:** {decided} of the {on_file:,} I took that are on file now.",
-        f"Right: {counts[RIGHT]}. Wrong: {counts[WRONG]}. True but on the wrong sheet: {counts[MISFILED]}."
+        f"Right: {counts[RIGHT]}. Wrong: {counts[WRONG]}. True but on the wrong sheet: {counts[MISFILED]}. "
+        f"Incomplete: {counts[INCOMPLETE]}" + (f" ({facts['completed']} completed)." if facts["completed"] else ".")
         + (f" Left undecided: {counts[UNSURE]}." if counts[UNSURE] else ""),
         f"**Estimate:** about {_percent(bad / decided)} of my notes have something wrong with them. With "
         f"{decided} checked, the true figure is very likely between {_percent(low)} and {_percent(high)}"
