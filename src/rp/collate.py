@@ -328,6 +328,7 @@ class SourceMessage:
     text: str
     is_proxy: bool = False  # posted through a character-proxy webhook
     world: str = ""  # the world (channel group) this was posted in, if any
+    channel: int = 0  # the ID of that channel or thread: names repeat across channel groups, IDs do not
 
 
 # --- sheet files ------------------------------------------------------------
@@ -887,7 +888,7 @@ class Collator:
             cut = middle
         parts = (text[:cut].strip(), text[cut:].strip())
         return tuple(
-            [SourceMessage(only.id, only.source, only.author, p, only.is_proxy, only.world)] for p in parts
+            [SourceMessage(only.id, only.source, only.author, p, only.is_proxy, only.world, only.channel)] for p in parts
         )
 
     @staticmethod
@@ -1010,6 +1011,8 @@ class Collator:
             "last": messages[-1].id,
             "restricted": rule.restricted,
         }
+        if messages[0].channel:
+            origin["channel"] = messages[0].channel
         self.last_world_facts = list(data["world"])
 
         names = [self._resolve_name(c["name"]) for c in data["characters"]]

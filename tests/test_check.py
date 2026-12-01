@@ -194,6 +194,10 @@ def test_of_channels_with_one_name_the_link_leads_to_the_one_the_note_came_from(
         assert await cog._link(guild, source) == "https://discord.com/channels/7/83/55"
         guild.text_channels = [first, right]
         assert await cog._link(guild, {**source, "world": ""}) == ""
+        # A note that recorded its channel's ID needs none of this, whatever the channel is called now.
+        asked = first.asked, right.asked
+        assert await cog._link(guild, {**source, "world": "", "channel": 4242}) == "https://discord.com/channels/7/4242/55"
+        assert (first.asked, right.asked) == asked, "nothing was asked of Discord"
     run(go())
 
 

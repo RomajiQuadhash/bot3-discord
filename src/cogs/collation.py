@@ -243,7 +243,7 @@ class Collation(commands.Cog):
                 )
             messages.append(
                 SourceMessage(
-                    msg.id, source.name, msg.author.display_name, msg.clean_content, is_proxy, world
+                    msg.id, source.name, msg.author.display_name, msg.clean_content, is_proxy, world, source.id
                 )
             )
         messages.sort(key=lambda m: m.id)
@@ -514,17 +514,28 @@ class Collation(commands.Cog):
             return summary
 
     # --- rebuilding the canon layer -------------------------------------------
-    def _first_read(self) -> dict[str, int]:
-        """For each roleplay source, by name, the earliest message notes were ever taken from."""
+    def _first_read(self) -> dict[int | str, int]:
+        """For each roleplay source, the earliest message notes were ever taken from.
+
+        Kept by the source's ID. A note taken before IDs were recorded has
+        only the source's name, which channels in different groups can
+        share, so those are kept by name and used only where no ID is.
+        """
         log = self.docs.root / "state" / "provenance.jsonl"
-        first: dict[str, int] = {}
+        first: dict[int | str, int] = {}
         if log.exists():
             for line in log.read_text(encoding="utf-8").splitlines():
                 entry = json.loads(line) if line.strip() else {}
                 if entry.get("kind") == "lore" and entry.get("first"):
-                    name = entry.get("source", "")
-                    first[name] = min(first.get(name, entry["first"]), entry["first"])
+                    key = entry.get("channel") or entry.get("source", "")
+                    first[key] = min(first.get(key, entry["first"]), entry["first"])
         return first
+
+    @staticmethod
+    def _since(first_read: dict, source) -> int | None:
+        """Where to start reading a roleplay source again: the earliest message notes were taken from there."""
+        known = [first_read[key] for key in (source.id, source.name) if key in first_read]
+        return min(known) if known else None
 
     async def rebuild_everything(self) -> str:
         """Read the descriptions and the roleplay again, and replace the bot's own notes with what that gives.
@@ -631,7 +642,7 @@ class Collation(commands.Cog):
                             continue
                         try:
                             messages, _ = await self._new_messages(
-                                source, kind, from_start=True, since=first_read.get(source.name) if kind == "lore" else None
+                                source, kind, from_start=True, since=self._since(first_read, source) if kind == "lore" else None
                             )
                         except discord.HTTPException:
                             continue
@@ -670,7 +681,7 @@ class Collation(commands.Cog):
                         # Roleplay is read again from where notes were first taken; a
                         # channel never read before gets the usual recent stretch.
                         messages, newest = await self._new_messages(
-                            source, kind, from_start=True, since=first_read.get(source.name) if kind == "lore" else None
+                            source, kind, from_start=True, since=self._since(first_read, source) if kind == "lore" else None
                         )
                     except discord.HTTPException as exc:
                         self.logger.warning(f"Cannot re-read a source: {exc}")
@@ -836,7 +847,7 @@ class Collation(commands.Cog):
                             continue
                         try:
                             messages, _ = await self._new_messages(
-                                source, kind, from_start=True, since=first_read.get(source.name) if kind == "lore" else None
+                                source, kind, from_start=True, since=self._since(first_read, source) if kind == "lore" else None
                             )
                         except discord.HTTPException as exc:
                             self.logger.warning(f"Cannot read a source for the sample: {exc}")

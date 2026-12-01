@@ -408,15 +408,19 @@ class Notes(commands.GroupCog, name="notes"):
 
     # --- checking the notes by sample ------------------------------------------
     async def _link(self, guild, source: dict | None) -> str:
-        """A link to the first message a note was read from, where the channel can still be found by name.
+        """A link to the first message a note was read from.
 
-        Several channels can share a name, one in each channel group. Then
-        the one in the group named for the note's world is meant; failing
-        that, the one that holds the message. No link is better than a link
-        to the wrong channel.
+        A note records the ID of the channel it was read from, and that
+        settles it. A note taken before IDs were recorded has only the
+        channel's name, and several channels can share a name, one in each
+        channel group. Then the one in the group named for the note's world
+        is meant; failing that, the one that holds the message. No link is
+        better than a link to the wrong channel.
         """
         if guild is None or not source or not source.get("first"):
             return ""
+        if source.get("channel"):
+            return f"https://discord.com/channels/{guild.id}/{source['channel']}/{source['first']}"
         places = [place for place in [*getattr(guild, "text_channels", []), *getattr(guild, "threads", [])]
                   if place.name == source.get("source")]
         if len(places) > 1:

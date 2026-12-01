@@ -65,6 +65,28 @@ def test_the_model_is_told_the_name_is_an_individual_here_and_not_a_kind(docs, c
     assert "Ditto" not in transcript(batch, 4000, Rule())[: len("(from: temple, in the world: World +1)")]
 
 
+def test_a_note_records_the_id_of_the_channel_it_came_from(docs, collator_cfg):
+    # Two channels of one name, in two groups.
+    collator = Extracting(docs, None, collator_cfg)
+    collator.answer = {"characters": [{"name": "Wren", "facts": ["Wren sold a brass key."]}], "world": []}
+    run(collator.ingest([SourceMessage(50, "harbour", "Dana", "Wren sold a brass key at the fair.", False, "Saltmere", 801)], "lore"))
+    collator.answer = {"characters": [{"name": "Wren", "facts": ["Wren mended the ferry."]}], "world": []}
+    run(collator.ingest([SourceMessage(20, "harbour", "Dana", "Wren mended the ferry by night.", False, "Northmere", 802)], "lore"))
+    log = [json.loads(line) for line in (docs.root / "state" / "provenance.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert {(entry["channel"], entry["first"]) for entry in log} == {(801, 50), (802, 20)}
+
+    # Each is read again from its own first message, not from the earliest under the shared name.
+    cog = collation_cog.Collation.__new__(collation_cog.Collation)
+    cog.docs = docs
+    first = cog._first_read()
+    assert first == {801: 50, 802: 20}
+    assert cog._since(first, SimpleNamespace(id=801, name="harbour")) == 50
+    assert cog._since(first, SimpleNamespace(id=802, name="harbour")) == 20
+    # A note from before IDs were recorded is found by name, and the earlier of the two counts.
+    assert cog._since({"harbour": 30, 801: 50}, SimpleNamespace(id=801, name="harbour")) == 30
+    assert cog._since(first, SimpleNamespace(id=9, name="elsewhere")) is None
+
+
 # --- putting a rebuild into the live notes ---------------------------------------------------------
 def test_a_full_rebuild_replaces_what_was_seen_in_roleplay_and_keeps_the_owners_notes():
     live = {OWNER_NOTES: "- Mine.", CANON_NOTES: "- Old canon.", OBSERVED: f"- Seen once.\n- {MARK}Seen and restricted.\n- From an art channel."}
