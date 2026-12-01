@@ -207,6 +207,12 @@ ignore_name_tags = true
 tidy_with_model = true
 # When a notes section grows past this many entries, the model merges duplicates.
 consolidate_above = 60
+# A note longer than this many characters is taken to hold several facts, and
+# the model is asked to split it into one note per fact. A typical note is
+# under 100 characters. The split is kept only if nothing was lost or added;
+# otherwise the note stays as it was. Long notes already on file are split
+# once, after the next read of the server. 0 turns splitting off.
+split_notes_over = 250
 
 [guide]
 # Posting is off unless GUIDE_CHANNEL_ID is set in .env. Within these limits

@@ -115,6 +115,7 @@ class Collation(commands.Cog):
             await self.apply_rule_changes()
             await self.apply_restrictions()
             await self.fill_in_channels()
+            await self.split_long_notes()
             await self.review_content()
             self._hold_back_descriptions()
         except Exception:
@@ -1120,6 +1121,27 @@ class Collation(commands.Cog):
                 f"Finished checking my notes for restricted content. {summary} Each one is listed in "
                 "tidy-report.md, and a mark can be lifted with /notes restrict."
             )
+        return summary
+
+    async def split_long_notes(self) -> str:
+        """Split the long notes already on file into single facts. Each is tried once."""
+        todo = self.collator.long_notes()
+        if not todo:
+            return ""
+        async with self._running:
+            self._begin("Splitting long notes into single facts")
+            self._backup_sheets()
+            self.collator._report(f"\n## Long notes split {time.strftime('%Y-%m-%d %H:%M')}\n")
+            split = made = 0
+            for done, (path, section, note) in enumerate(todo, 1):
+                parts = await self._politely(
+                    lambda path=path, section=section, note=note: self.collator.split_on_file(path, section, note)
+                )
+                split, made = split + bool(parts), made + parts
+                self._job_detail = f"{done} of {len(todo)} long notes looked at, {split} split."
+        summary = (f"Looked at {len(todo)} long notes and split {split} of them into {made} single facts. "
+                   f"{len(todo) - split} were left as they were.")
+        self.logger.info(summary)
         return summary
 
     async def fill_in_channels(self) -> str:

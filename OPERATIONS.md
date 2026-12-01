@@ -462,6 +462,20 @@ or without, and see the results. They get nothing else under `/notes`.
 - Only a moderator can start the count over.
 - Their verdicts and yours go into the one estimate.
 
+### Long notes
+
+Now and then the note-taker hands back a whole paragraph as one note. A
+note longer than `split_notes_over` characters (in `[collate]`; 250 to
+begin with, and a typical note is under 100) is sent back to the model to
+be split into one note per fact.
+
+- The split is kept only if nothing was lost and nothing added. If the
+  model's answer fails that test, the note stays as it was.
+- New notes are split as they are taken. Long notes already on file are
+  split once, after the next read of the server. The sheets are copied to
+  `_superseded/` first and every split is listed in `tidy-report.md`.
+- Your own notes are never touched. `0` turns splitting off.
+
 ### Comparing two note-takers on a sample
 
 Before a model takes all the notes, it can take a few into a folder of its

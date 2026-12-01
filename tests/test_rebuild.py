@@ -143,6 +143,97 @@ def test_notes_from_before_ids_were_recorded_are_given_their_channels(docs, coll
     run(go())
 
 
+# --- long notes -------------------------------------------------------------------------------------
+LONG = ("Wren keeps the Gull Rock lighthouse and has done since the storm of the ninth year. Wren is left-handed and "
+        "mends nets with a bone needle. Wren owes the chandler for forty fathoms of tarred rope.")
+PARTS = ["Wren keeps the Gull Rock lighthouse and has done since the storm of the ninth year.",
+         "Wren is left-handed and mends nets with a bone needle.",
+         "Wren owes the chandler for forty fathoms of tarred rope."]
+
+
+class Splitting(Extracting):
+    """A note-taker whose model splits a long note as the test says."""
+
+    split, cut_off, asked = PARTS, False, 0
+
+    async def _ask(self, instructions, text, schema):
+        assert "one long note about Wren" in instructions and "(restricted)" not in text
+        self.asked += 1
+        return {"facts": list(self.split)}, self.cut_off
+
+
+def test_a_long_note_is_split_into_single_facts_as_it_is_taken(docs, collator_cfg):
+    collator_cfg.split_notes_over = 120
+    collator = Splitting(docs, None, collator_cfg)
+    collator.answer = {"characters": [{"name": "Wren", "facts": [LONG, "Wren sold a brass key."]}], "world": []}
+    run(collator.ingest([SourceMessage(1, "harbour", "Dana", LONG, False, "Saltmere", 801)], "lore"))
+    assert parse_sheet(docs.character_sheet("Wren"))[1][OBSERVED].splitlines() == [f"- {part}" for part in [*PARTS, "Wren sold a brass key."]]
+    assert collator.asked == 1, "the short note was not sent to be split"
+    # Each part is on record as coming from where the whole did.
+    log = [json.loads(line) for line in (docs.root / "state" / "provenance.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert {entry["fact"] for entry in log} == {*PARTS, "Wren sold a brass key."} and {entry["channel"] for entry in log} == {801}
+
+
+def test_a_split_that_loses_or_adds_something_is_not_kept(docs, collator_cfg):
+    collator_cfg.split_notes_over = 120
+    collator = Splitting(docs, None, collator_cfg)
+    for answer, why in (
+        ([PARTS[0]], "one note is no split"),
+        ([PARTS[0], "Wren is left-handed."], "most of it is gone"),
+        ([*PARTS, "Wren secretly fears the sea and dreams of leaving for the inland cities."], "something was made up"),
+        ([], "no answer"),
+    ):
+        collator.split = answer
+        assert run(collator.split_note("Wren", LONG)) == [LONG], why
+    collator.split, collator.cut_off = PARTS, True
+    assert run(collator.split_note("Wren", LONG)) == [LONG], "an answer that ran out of room"
+    collator.cut_off = False
+    assert run(collator.split_note("Wren", MARK + LONG)) == [MARK + part for part in PARTS], "the parts of a restricted note are restricted"
+    collator_cfg.split_notes_over = 0
+    assert not collator.too_long(LONG), "0 turns it off"
+
+
+def test_long_notes_already_on_file_are_split_once(docs, sheet, collator_cfg):
+    async def go():
+        collator_cfg.split_notes_over = 120
+        stubborn = "Wren " + "walked the long shore road past the salt pans and the drying racks " * 3 + "to market."
+        sheet("Wren", **{OWNER_NOTES: f"- {LONG} And more besides, in the owner's own words.",
+                         CANON_NOTES: f"- Wren has grey eyes.\n- {LONG}\n- Wren speaks softly.", OBSERVED: f"- {stubborn}"})
+        (docs.root / "state" / "provenance.jsonl").write_text(json.dumps(
+            {"file": "characters/wren.md", "section": CANON_NOTES, "fact": LONG, "source": "bios", "world": "", "kind": "canon",
+             "first": 5, "last": 6, "channel": 801}) + "\n", encoding="utf-8")
+        cog = collation_cog.Collation.__new__(collation_cog.Collation)
+        cog.docs, cog.logger, cog._running = docs, logging.getLogger("test"), asyncio.Lock()
+        cog._job, cog._job_detail, cog._job_since = "", "", 0.0
+        cog.collator = Splitting(docs, None, collator_cfg)
+        cog._backup_sheets = lambda: None
+
+        async def politely(make_work):
+            return await make_work()
+
+        cog._politely = politely
+        # The model splits the first well, and makes a poor job of the second.
+        real = cog.collator._ask
+
+        async def ask(instructions, text, schema):
+            cog.collator.split = PARTS if text == LONG else [text[:40]]
+            return await real(instructions, text, schema)
+
+        cog.collator._ask = ask
+        said = await cog.split_long_notes()
+        assert said == "Looked at 2 long notes and split 1 of them into 3 single facts. 1 were left as they were."
+        sections = parse_sheet(docs.character_sheet("Wren"))[1]
+        assert sections[CANON_NOTES].splitlines() == [f"- {n}" for n in ["Wren has grey eyes.", *PARTS, "Wren speaks softly."]]
+        assert sections[OBSERVED] == f"- {stubborn}" and "owner's own words" in sections[OWNER_NOTES], "a person's note is left alone"
+        log = [json.loads(line) for line in (docs.root / "state" / "provenance.jsonl").read_text(encoding="utf-8").splitlines()]
+        assert [entry["fact"] for entry in log] == [LONG, *PARTS] and all(entry["channel"] == 801 for entry in log)
+        assert "Split a note on **Wren** into 3" in (docs.root / "tidy-report.md").read_text(encoding="utf-8")
+
+        asked = cog.collator.asked
+        assert await cog.split_long_notes() == "" and cog.collator.asked == asked, "neither is tried a second time"
+    run(go())
+
+
 # --- putting a rebuild into the live notes ---------------------------------------------------------
 def test_a_full_rebuild_replaces_what_was_seen_in_roleplay_and_keeps_the_owners_notes():
     live = {OWNER_NOTES: "- Mine.", CANON_NOTES: "- Old canon.", OBSERVED: f"- Seen once.\n- {MARK}Seen and restricted.\n- From an art channel."}

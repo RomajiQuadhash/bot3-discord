@@ -109,6 +109,13 @@ CONSOLIDATE_INSTRUCTIONS = (
     "that is unique, and where two notes conflict keep the later one. Each note stays one complete "
     'sentence. Answer with JSON only: {"facts": ["..."]}'
 )
+SPLIT_INSTRUCTIONS = (
+    "Below is one long note about {subject}, from the reference notes of a roleplay server. It holds "
+    "several facts. Rewrite it as a list of notes with one fact to a note. Each note is one complete "
+    "sentence that makes sense on its own and names who or what it is about: never begin a note with "
+    '"He", "She", "They" or "It". Keep every detail, in the words of the note, and add nothing that it '
+    'does not say. Answer with JSON only: {{"facts": ["..."]}}'
+)
 SORT_INSTRUCTIONS = (
     "You are tidying reference notes for a roleplay server. Two characters share a name: "
     "{plain}, and {versioned}, who is a different version of that character with a separate "
@@ -781,6 +788,89 @@ class Collator:
         # Keep the original list if the model returned something implausibly small.
         return shorter if len(shorter) >= len(facts) // 4 else facts
 
+    # --- long notes ---------------------------------------------------------
+    def too_long(self, fact: str) -> bool:
+        """Whether a note is long enough to hold several facts. 0 in the settings turns this off."""
+        limit = int(getattr(self.cfg, "split_notes_over", 0) or 0)
+        return limit > 0 and len(content.plain(fact)) > limit
+
+    async def split_note(self, subject: str, fact: str) -> list[str]:
+        """One long note as several, one fact to each; or the note as it was if the model's answer cannot be trusted.
+
+        The answer is kept only if it is complete, is more than one note, is
+        about as long as the note it came from, and is made of that note's
+        words: a model asked to rewrite will sometimes cut, and sometimes
+        invent.
+        """
+        plain = content.plain(clean_fact(fact))
+        data, cut_off = await self._ask(SPLIT_INSTRUCTIONS.format(subject=subject or "the setting"), plain, CONSOLIDATE_SCHEMA)
+        parts = list(dict.fromkeys(clean_fact(f) for f in data.get("facts", []) if isinstance(f, str) and clean_fact(f)))
+        said, had = set().union(*map(_content_words, parts)) if parts else set(), _content_words(plain)
+        sound = (
+            not cut_off and len(parts) >= 2
+            and 0.6 * len(plain) <= sum(map(len, parts)) <= 1.6 * len(plain)
+            # Every part is made of the note's own words, and between them they keep most of it.
+            and all(len(_content_words(part) - had) <= 0.3 * len(_content_words(part)) for part in parts)
+            and len(had - said) <= 0.25 * len(had)
+        )
+        if not sound:
+            return [fact]
+        return [content.mark(part) if content.is_marked(fact) else part for part in parts]
+
+    async def split_long(self, subject: str, facts: list[str]) -> list[str]:
+        """These notes, with any long one among them split into single facts."""
+        result: list[str] = []
+        for fact in facts:
+            result += await self.split_note(subject, fact) if self.too_long(fact) else [fact]
+        return result
+
+    def _split_tried(self) -> set[str]:
+        path = self.log_root / "state" / "split-tried.json"
+        return set(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else set()
+
+    def long_notes(self) -> list[tuple[Path, str, str]]:
+        """The long notes on file that the bot took and has not tried to split: (file, section, note)."""
+        tried = self._split_tried()
+        found = []
+        for path in self._note_files():
+            sections = parse_sheet(path.read_text(encoding="utf-8"))[1]
+            found += [
+                (path, section, note)
+                for section in (CANON_NOTES, OBSERVED) for note in _bullets(sections.get(section, ""))
+                if self.too_long(note) and self._fingerprint(note) not in tried
+            ]
+        return found
+
+    async def split_on_file(self, path: Path, section: str, note: str) -> int:
+        """Split one long note on a sheet into single facts, in its place. Returns how many it became, or 0."""
+        title = parse_sheet(path.read_text(encoding="utf-8"))[0]
+        parts = await self.split_note(title, note)
+        # Neither the note nor what it became is tried again: a part can still be long.
+        tried = self._split_tried() | {self._fingerprint(text) for text in [note, *parts]}
+        (self.log_root / "state" / "split-tried.json").write_text(json.dumps(sorted(tried)), encoding="utf-8")
+        if parts == [note]:
+            return 0
+        # The sheet is read again: the model took a while, and a person may have changed it meanwhile.
+        title, sections = parse_sheet(path.read_text(encoding="utf-8"))
+        notes = _bullets(sections.get(section, ""))
+        if note not in notes:
+            return 0
+        at = notes.index(note)
+        notes[at:at + 1] = [part for part in parts if part not in notes]
+        sections[section] = "\n".join(f"- {n}" for n in notes)
+        path.write_text(render_sheet(title, sections), encoding="utf-8")
+        # Each part came from where the whole did.
+        file, log = path.relative_to(self.docs.root).as_posix(), self.log_root / "state" / "provenance.jsonl"
+        if log.exists():
+            origins = [entry for entry in map(json.loads, filter(str.strip, log.read_text(encoding="utf-8").splitlines()))
+                       if entry.get("file") == file and content.plain(entry.get("fact", "")) == content.plain(note)]
+            with open(log, "a", encoding="utf-8") as fh:
+                for entry in origins[-1:]:
+                    for part in parts:
+                        fh.write(json.dumps({**entry, "fact": part}, ensure_ascii=False) + "\n")
+        self._report(f"- Split a note on **{title}** into {len(parts)}: " + " | ".join(parts))
+        return len(parts)
+
     def _without_rejected(self, path: Path, facts: list[str]) -> list[str]:
         rejected_file = self.log_root / "state" / "rejected.jsonl"
         if not rejected_file.exists():
@@ -1034,6 +1124,8 @@ class Collator:
             if path.parent.name == "species":
                 # A species is known in many worlds; what is true of it in one must say which.
                 facts = [in_world(fact, world) for fact in facts]
+            # A whole paragraph given as one "fact" is several notes.
+            facts = await self.split_long(name, facts)
             added["characters"] += await self._add_facts(path, name, section, facts, origin)
             self._note_world(path, world)
         if data["world"]:
@@ -1043,7 +1135,8 @@ class Collator:
                 world_path, title = self.docs.root / "worlds" / f"{slugify(world)}.md", world
             else:
                 world_path, title = self.docs.root / "world.md", "World"
-            added["world"] += await self._add_facts(world_path, title, section, data["world"], origin)
+            added["world"] += await self._add_facts(
+                world_path, title, section, await self.split_long(world or "the setting", data["world"]), origin)
         return added
 
     @staticmethod
