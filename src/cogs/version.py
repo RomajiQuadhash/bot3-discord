@@ -1,6 +1,8 @@
-"""/version shows the bot's version and release notes; /add-version records one (owner only)."""
+"""/version shows the bot's version and release notes; /add-version records one and /unversioned says what
+has been committed since (both owner only)."""
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import discord
@@ -8,9 +10,9 @@ from discord import Interaction, app_commands
 from discord.ext import commands
 
 import sharing
-from rp import versions
+from rp import gitlog, versions
 from rp.docs import DocsStore
-from settings import resolve_path
+from settings import ROOT, resolve_path
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +20,8 @@ logger = logging.getLogger(__name__)
 async def _record(bot: commands.Bot, docs: DocsStore, number: str, notes: str) -> str:
     """Record a version, announce it if it is new, and say what happened."""
     number = " ".join(number.split())
-    if versions.add(docs, number, notes):
+    # The code this version is recorded on, so that /unversioned can count what has changed since.
+    if versions.add(docs, number, notes, await asyncio.to_thread(gitlog.head, ROOT)):
         # A correction to a version already announced is not announced again.
         return f"Release notes for version **{number}** replaced. It keeps its place in the history."
     logger.info("A version was recorded from Discord")
@@ -113,6 +116,19 @@ class Version(commands.Cog):
         # A command option is a single line, so a typed "\n" stands for a line break.
         reply = await _record(self.bot, self.docs, number, notes.replace("\\n", "\n"))
         await i.response.send_message(f"-# {reply}", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+    @app_commands.command(name="unversioned", description="What has been committed since the current version was recorded (owner only).")
+    async def unversioned(self, i: Interaction) -> None:
+        if i.user.id != self.bot.dev_id:
+            await i.response.send_message("-# Only the bot's owner can do that.", ephemeral=True)
+            return
+        entry = versions.find(self.docs)
+        found = await asyncio.to_thread(
+            gitlog.since, ROOT, (entry or {}).get("commit", ""), (entry or {}).get("added", "")
+        ) if entry else None
+        await i.response.send_message(
+            versions.unversioned(entry, found)[:2000], ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+        )
 
 
 async def setup(bot: commands.Bot) -> None:

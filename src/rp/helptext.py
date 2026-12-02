@@ -83,8 +83,9 @@ ROWS = (
         MODERATOR, topic=UPKEEP),
     Row(("/notes sample",), "takes notes from part of the server into a side folder, to try a model out.",
         MODERATOR, topic=UPKEEP),
-    Row(("/status", "/add-version", "/shutdown"),
-        "what the bot is doing now, record a new version, stop it safely.", OWNER, dm=True, topic=UPKEEP),
+    Row(("/status", "/shutdown"), "what the bot is doing now, and stop it safely.", OWNER, dm=True, topic=UPKEEP),
+    Row(("/add-version", "/unversioned"), "record a new version, and see what has been committed since the last.",
+        OWNER, dm=True, topic=UPKEEP),
 )
 
 # Things that are not commands, said under a topic.

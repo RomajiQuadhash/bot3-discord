@@ -136,6 +136,100 @@ def test_help_fits_in_one_message(docs):
     run(go())
 
 
+# --- what has been committed since the version -------------------------------------------------
+def test_the_commits_since_a_version_are_counted_from_the_commit_it_was_recorded_on(tmp_path):
+    import subprocess
+
+    from rp import gitlog
+
+    def git(*args, where=tmp_path / "work"):
+        subprocess.run(["git", "-C", str(where), "-c", "user.name=Test", "-c", "user.email=test@example.test",
+                        "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
+
+    def commit(subject):
+        git("commit", "--allow-empty", "-m", subject)
+
+    (tmp_path / "work").mkdir()
+    subprocess.run(["git", "init", "--bare", "-q", str(tmp_path / "remote.git")], check=True, capture_output=True)
+    git("init", "-q", "-b", "main")
+    commit("first")
+    recorded = gitlog.head(tmp_path / "work")
+    assert len(recorded) == 40 and gitlog.since(tmp_path / "work", recorded).commits == 0
+
+    commit("feat: one thing")
+    commit("fix: another")
+    found = gitlog.since(tmp_path / "work", recorded)
+    assert found.ok and found.commits == 2 and found.subjects == ["fix: another", "feat: one thing"]
+    assert found.pushed is None and not found.by_date, "no upstream yet"
+
+    git("remote", "add", "origin", str(tmp_path / "remote.git"))
+    git("push", "-q", "-u", "origin", "main")
+    commit("feat: not pushed yet")
+    found = gitlog.since(tmp_path / "work", recorded)
+    assert (found.commits, found.pushed) == (3, 2)
+    assert len(gitlog.since(tmp_path / "work", recorded, show=1).subjects) == 1
+
+    # A version from before commits were kept: counted from the start of its day.
+    old = gitlog.since(tmp_path / "work", "", "2000-01-01")
+    assert old.ok and old.by_date and old.commits == 4
+    assert gitlog.since(tmp_path / "work", "0" * 40, "2000-01-01").by_date, "a commit this checkout does not have"
+    assert not gitlog.since(tmp_path / "work").ok and not gitlog.since(tmp_path / "nowhere", recorded).ok
+    assert gitlog.head(tmp_path / "nowhere") == ""
+
+
+def test_unversioned_says_what_was_found_in_plain_words(docs):
+    from rp.gitlog import Since
+
+    assert "nothing to count from" in versions.unversioned(None, None)
+    versions.add(docs, "0.3", "Notes.", commit="abc1234def")
+    entry = versions.find(docs)
+    assert entry["commit"] == "abc1234def" and entry["at"].startswith(entry["added"])
+    head = versions.unversioned(entry, Since(True, 0, 0))
+    assert head.startswith("**Current version: 0.3**, recorded " + entry["at"] + ", on commit `abc1234`.")
+    assert head.endswith("Nothing has been committed since.")
+    text = versions.unversioned(entry, Since(True, 3, 2, ["fix: c", "feat: b"]))
+    assert "**3 commits since.** 2 pushed, 1 not yet pushed.\n- fix: c\n- feat: b\n-# and 1 earlier." in text
+    assert "**1 commit since.** All of them are pushed." in versions.unversioned(entry, Since(True, 1, 1, ["x"]))
+    assert "no upstream" in versions.unversioned(entry, Since(True, 1, None, ["x"]))
+    assert "git did not answer" in versions.unversioned(entry, Since())
+    # Correcting a version's notes does not move the point that is counted from.
+    versions.add(docs, "0.3", "Notes, corrected.", commit="ffff")
+    assert versions.find(docs)["commit"] == "abc1234def"
+    by_date = versions.unversioned({"version": "0.2", "notes": "", "added": "2026-11-01"}, Since(True, 2, 2, ["a", "b"], True))
+    assert "recorded 2026-11-01." in by_date and "counting from the start of that day" in by_date
+
+
+def test_unversioned_is_the_owners(docs, monkeypatch):
+    async def go():
+        from rp import gitlog
+        asked = []
+
+        def since(root, commit="", date="", show=12):
+            asked.append((commit, date))
+            return gitlog.Since(True, 2, 2, ["feat: b", "feat: a"])
+
+        monkeypatch.setattr(version_cog.gitlog, "since", since)
+        monkeypatch.setattr(version_cog.gitlog, "head", lambda root: "c0ffee" * 6)
+        bot = make_bot(docs)
+        bot.notice_channel = lambda: None
+        cog = cog_of(version_cog.Version, bot, docs)
+        refused = Interaction(Channel(1))
+        await version_cog.Version.unversioned.callback(cog, refused)
+        assert refused.private and "Only the bot's owner" in refused.text and asked == []
+
+        none = Interaction(Channel(1), user=OWNER)
+        await version_cog.Version.unversioned.callback(cog, none)
+        assert "nothing to count from" in none.text and asked == []
+
+        await version_cog.Version.add_version.callback(cog, Interaction(Channel(1), user=OWNER), number="1.0", notes="First.")
+        assert versions.find(docs)["commit"] == "c0ffee" * 6, "the code a version was recorded on is kept with it"
+        i = Interaction(Channel(1), user=OWNER)
+        await version_cog.Version.unversioned.callback(cog, i)
+        assert i.private and "on commit `c0ffeec`" in i.text and "**2 commits since.** All of them are pushed." in i.text
+        assert asked == [("c0ffee" * 6, versions.find(docs)["added"])]
+    run(go())
+
+
 # --- versions ---------------------------------------------------------------------------
 def test_versions(docs):
     assert versions.find(docs) is None

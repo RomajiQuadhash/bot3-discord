@@ -84,6 +84,7 @@ src/
     prompt.py             building the prompt, and reading the speaker off a reply
     length.py             choosing a reply length that fits the time budget
     helptext.py           the one table of commands that /help is built from
+    gitlog.py             what the code's own history says: the commit checked out, and the commits since another
     docs.py               reading the docs folder (DocsStore)
     collate.py            turning messages into notes (Collator), and the sheet format
     notes.py              corrections: remove, move, edit, undo, restore, merge

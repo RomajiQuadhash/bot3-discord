@@ -337,6 +337,14 @@ Things to know when using them:
 
 ## Commands for the owner
 
+**`/unversioned`** says what has been committed to the code since the current
+version was recorded: how many commits, how many of them are pushed, and the
+newest of them by their first line. It is for deciding whether it is time to
+write the next version note. A version records the commit it was made on, so
+the count is exact; for a version recorded before that was kept, it counts
+from the start of that day and says so. "Pushed" is what the bot's own
+checkout last knew of GitHub: it does not go and ask.
+
 **`/rp autoplay <messages> [starter]`**, in a direct message only, is for
 testing how a model writes. Give a starter and a number, and the bot writes
 that many posts of the scene alone, every character, taking turns between
