@@ -421,6 +421,44 @@ half: whether the writing is any good.
 Replies in a direct message are not written to `output/rp_output.md`,
 autoplay included: only that a reply was made, and its timings.
 
+## Summing up the corrections
+
+The bot keeps three records of being corrected: each reply written again
+(`output/rp_regenerated.md`), each verdict in `/notes check`
+(`state/checks.jsonl`), and each note removed or reworded by hand
+(`state/rejected.jsonl`). A script adds them up. It is run by hand, outside
+Discord, from the repository folder:
+
+```
+.venv\Scripts\python tools\summarize_corrections.py
+```
+
+That writes `output/corrections-summary.md` in the docs folder: how many
+replies were redone, for whom, on which model and play style, how often
+the notes may have been at fault; the verdicts on notes and which sheets
+fare worst; and what was removed or reworded. It only counts. It needs no
+model, the bot need not be running, and it sends nothing anywhere.
+
+Add `--write` and a model reads the records and says in words what keeps
+going wrong, once for the replies and once for the notes:
+
+- With nothing else, it asks the bot's own model server on this machine,
+  so the bot must be running. The small model the bot plays with is not
+  good at this.
+- `--url` points it at any chat-completions server, with `--model` if the
+  server needs a name. This is the reason the summary is a script and not
+  a command: a larger model, on a rented machine or a service, does it
+  far better.
+- The records hold what people wrote on the server. A server that is not
+  on this machine or network has to be asked for with `--send-outside`,
+  and `--no-context` leaves other people's messages out of what is sent
+  (the bot's own replies still go). A key is read from `SUMMARY_API_KEY`
+  in `.env`.
+- `--since 2026-12-01` covers only what happened from that date.
+
+What the model writes is headed as a model's reading, to be checked
+against the records. The counts above it are exact.
+
 ## A model of its own for the notes
 
 Writing replies and taking notes are different jobs. A model tuned for

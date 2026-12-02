@@ -85,6 +85,7 @@ src/
     length.py             choosing a reply length that fits the time budget
     helptext.py           the one table of commands that /help is built from
     gitlog.py             what the code's own history says: the commit checked out, and the commits since another
+    summary.py            adds up the records of correction; used by tools/summarize_corrections.py, outside Discord
     docs.py               reading the docs folder (DocsStore)
     collate.py            turning messages into notes (Collator), and the sheet format
     notes.py              corrections: remove, move, edit, undo, restore, merge
@@ -133,6 +134,7 @@ of it is ever committed.
 | `channel-rules.toml` | Conventions for particular channels | You; template from `rp/rules.py` |
 | `output/rp_output.md` | Every reply the bot wrote, with timing | `DocsStore.append_output` |
 | `output/rp_regenerated.md` | Each reply written again: the three messages before, the old and new reply, what changed, and whether notes changed around then | `Roleplay._note_again` |
+| `output/corrections-summary.md` | What the records of correction add up to, written by `tools/summarize_corrections.py` when it is run | `rp/summary.py` |
 | `output/rp_feedback.md` | What people said of the writing when they concluded a scene, with the model and settings | `DocsStore.append_feedback` |
 | `logs/bot.log` | The log: counts, timings, errors, never message text | `Bot._log_to_file` |
 | `progress.html`, `state/progress.json` | Progress of a long read | `rp/progress.py` |
