@@ -178,7 +178,7 @@ Every answer is private: only you see it, until you choose to share it (see
 
 | Command | What it does |
 |---|---|
-| `/help` | A short list of the commands, and a link to this page. In a direct message it lists only what works there. |
+| `/help [topic]` | The few commands most people need, and a link to this page. `/help topic:` with one of `scenes`, `asking`, `channel`, `notes` or `upkeep` lists every command under that topic. In a direct message it lists only what works there. |
 | `/discuss <question>` | Answers a question about the world or a character from the bot's notes, in plain prose. Not roleplay. Expect to wait up to a minute. |
 | `/reveal` | Posts the last private answer the bot gave you in the channel, for everyone. On the server only. |
 | `/rp start [opening]` | Starts a new scene in this channel (see "Roleplaying with it" above). Where replies have been turned off, only a moderator can start one. |

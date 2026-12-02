@@ -217,7 +217,8 @@ To add a command:
    it adds the "Show everyone" button and makes `/reveal` work for it.
 4. Restart. The new command appears at once, because registration is per
    server.
-5. Add a row for it to `ROWS` in `rp/helptext.py`, saying whether it works in a direct message, and
+5. Add a row for it to `ROWS` in `rp/helptext.py`, saying which topic it comes under, whether it is one
+   of the few `/help` shows without a topic (`key`), whether it works in a direct message, and
    add it to COMMANDS.md. A test fails until every command has a row.
 6. Decide what it does in a direct message. Commands are registered for the server and for direct
    messages alike (`Bot._sync_commands`), and `access.Tree` has already checked that the person may use

@@ -131,7 +131,7 @@ def test_help_fits_in_one_message(docs):
         i = Interaction(Channel(1))
         await help_cog.Help.show_help.callback(help_cog.Help(bot), i)
         assert i.private and len(i.text) < 2000 and "<http" in i.text
-        for command in ("/rp start", "/discuss", "/correct", "/notes show", "/collate", "/status", "/shutdown", "/version"):
+        for command in ("/rp start", "/discuss", "/help topic:"):
             assert command in i.text
     run(go())
 

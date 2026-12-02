@@ -227,31 +227,60 @@ def test_the_table_has_a_row_for_every_command_and_no_others():
     assert helptext.listed() == commands_in_the_code()
 
 
-def helped(docs, channel, user=MEMBER):
+def helped(docs, channel, user=MEMBER, topic=""):
     async def go():
         i = Interaction(channel, user=user)
-        await help_cog.Help.show_help.callback(help_cog.Help(make_bot(docs)), i)
+        chosen = SimpleNamespace(value=topic) if topic else None
+        await help_cog.Help.show_help.callback(help_cog.Help(make_bot(docs)), i, topic=chosen)
         return i
     return run(go())
 
 
-def test_help_on_the_server_lists_everything_in_one_message(docs):
+def test_help_alone_is_a_few_commands_and_the_topics(docs):
     i = helped(docs, Channel(1))
-    assert i.private and len(i.text) < 2000 and "<http" in i.text and "Manage Messages" in i.text
-    for command in ("/rp start", "/discuss", "/correct", "/notes show", "/collate", "/status", "/shutdown", "/reveal"):
+    assert i.private and len(i.text) < 1500 and "<http" in i.text
+    for command in ("/rp start", "/rp propose", "/conclude", "/discuss"):
         assert command in i.text
-    assert "/rp world" not in i.text, "it does nothing on the server"
+    for left_for_a_topic in ("/correct", "/notes show", "/collate", "/shutdown", "/reveal", "/rp reserve", "/rp world"):
+        assert left_for_a_topic not in i.text, left_for_a_topic
+    assert "**More: `/help topic:`**" in i.text
+    for topic in ("`scenes`:", "`asking`:", "`channel` (moderators):", "`notes` (moderators):", "`upkeep` (moderators, owner):"):
+        assert topic in i.text, topic
+
+
+def test_the_topics_between_them_list_every_command_that_works_on_the_server(docs):
+    pages = {topic: helped(docs, Channel(1), topic=topic) for topic in helptext.TOPICS}
+    assert all(page.private and len(page.text) < 2000 for page in pages.values())
+    everything = "\n".join(page.text for page in pages.values())
+    for row in helptext.ROWS:
+        for command in row.commands:
+            head, _, rest = command.partition(" ")
+            assert (command in everything or f"`{rest}`" in everything) != row.dm_only, command
+    assert pages["scenes"].text.startswith("**Scenes**\n`/rp start`: ") and "🔄" in pages["scenes"].text
+    assert "/rp world" not in pages["scenes"].text, "it does nothing on the server"
+    assert "**With the Manage Messages permission**\n`/notes show`, `remove`" in pages["notes"].text
+    assert "/rp start" not in pages["notes"].text and "/notes" not in pages["asking"].text
+    assert pages["upkeep"].text.index("Manage Messages") < pages["upkeep"].text.index("**Owner only**\n`/status`")
+    assert "`/help` alone shows the short list" in pages["channel"].text and "<http" in pages["channel"].text
 
 
 def test_help_in_a_direct_message_leaves_out_what_does_not_work_there(docs):
     text = helped(docs, DM(HERE)).text
-    for command in ("/rp start", "/rp world", "`pin`", "/version"):
+    for command in ("/rp start", "/rp propose", "/conclude", "`scenes`:", "`asking`:", "`channel`:"):
         assert command in text
     for gone in ("/discuss", "/correct", "/notes", "/collate", "/guide", "/reveal", "/rp respond", "content",
-                 "Manage Messages", "/shutdown"):
+                 "Manage Messages", "moderators", "/shutdown", "`notes`", "`upkeep`"):
         assert gone not in text, gone
-    owner = helped(docs, DM(6), user=OWNER).text
-    assert "/shutdown" in owner and "/discuss" not in owner
+    scenes = helped(docs, DM(HERE), topic="scenes").text
+    assert "/rp world" in scenes and "/rp autoplay" not in scenes
+    channel = helped(docs, DM(HERE), topic="channel").text
+    assert "/rp pin" in channel and "/rp respond" not in channel and "Manage Messages" not in channel
+    assert "/version" in helped(docs, DM(HERE), topic="asking").text
+    assert "Nothing under this works in a direct message" in helped(docs, DM(HERE), topic="notes").text
+    owner = helped(docs, DM(6), user=OWNER)
+    assert "`upkeep`:" in owner.text and "/discuss" not in owner.text
+    assert "/shutdown" in helped(docs, DM(6), user=OWNER, topic="upkeep").text
+    assert "**Owner only**\n`/rp autoplay`" in helped(docs, DM(6), user=OWNER, topic="scenes").text
 
 
 def test_every_row_that_works_in_a_direct_message_is_a_command_that_does():
