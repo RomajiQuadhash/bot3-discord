@@ -203,11 +203,13 @@ def test_concluding_ends_the_scene_and_keeps_the_feedback(docs, notes_on_file):
         assert len(model.scene) == 1 and "lamp lit" not in model.scene[0]
 
         # With nothing said, a box opens; sent empty, the scene just ends.
-        cog.bot.cogs = {"rp": cog}
+        # The bot's cogs as it holds them: the command's own cog comes before the roleplay one.
+        command = conclude_cog.Conclude(cog.bot)
+        cog.bot.cogs = {"Conclude": command, "rp": cog}
         asked = Interaction(channel)
-        await conclude_cog.Conclude.conclude.callback(conclude_cog.Conclude(cog.bot), asked, feedback="")
+        await conclude_cog.Conclude.conclude.callback(command, asked, feedback="")
         form = asked.modal
-        assert form.title == "Conclude this scene" and asked.text is None
+        assert form.title == "Conclude this scene" and asked.text is None and form.cog is cog
         sent = Interaction(channel)
         await form.on_submit(sent)
         assert sent.text.startswith("-# Scene concluded by Dana. What was said")
@@ -288,7 +290,7 @@ def test_the_autoplay_buttons_still_work_after_a_restart(docs, notes_on_file):
         # A restart: nothing of the run is left in memory, only the message with its buttons and what is on disk.
         again, _ = make_roleplay(docs)
         model = again.bot.llm = InTurn()
-        again.bot.cogs = {"rp": again}
+        again.bot.cogs = {"Conclude": conclude_cog.Conclude(again.bot), "rp": again}
         press = Interaction(dm, user=OWNER, name="Pat")
         press.client = again.bot
         button = await rpc.AutoplayButton.from_custom_id(press, None, {"what": "more", "count": "2"})

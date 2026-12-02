@@ -12,7 +12,8 @@ class Conclude(commands.Cog):
         self.bot = bot
 
     def _roleplay(self):
-        return next((cog for cog in self.bot.cogs.values() if hasattr(cog, "conclude")), None)
+        # Found by something only the roleplay cog has. This cog has a "conclude" of its own: the command.
+        return next((cog for cog in self.bot.cogs.values() if hasattr(cog, "_end_scene")), None)
 
     @app_commands.command(name="conclude", description="End the scene here, and say how the writing was.")
     @app_commands.describe(
