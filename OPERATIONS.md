@@ -383,6 +383,17 @@ half: whether the writing is any good.
   the same click asks again; in a direct message Discord does not let the
   bot remove it, so take it off and put it back. `regenerate = false` in
   `[rp]` turns this off.
+
+  Every reply written again is recorded in `output/rp_regenerated.md` in
+  the docs folder, for a later look at what gets redone and why. Each
+  entry has the three messages before the reply, the reply that was
+  replaced, the one written instead, and what differs: whether the speaker
+  changed, the length of each, and how much of the wording is new. If the
+  notes on a character in the scene changed between the two tries, or in
+  the day before, the entry says so, because then the notes and not the
+  writing may have been at fault. From a direct message only your own
+  scenes are kept in words; for anyone else's, only that it happened and
+  the figures. `record_regenerated = false` in `[rp]` turns the record off.
 - **`/conclude [feedback]`** ends the scene and keeps what you said of the
   writing. Leave the feedback out and a box opens for it. Each piece of
   feedback is added to `output/rp_feedback.md` in the docs folder, headed

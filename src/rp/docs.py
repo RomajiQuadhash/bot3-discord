@@ -301,6 +301,12 @@ class DocsStore:
         (self.root / "state" / "voices.json").write_text(json.dumps(trimmed), encoding="utf-8")
 
     # --- output file ------------------------------------------------------
+    def append_regenerated(self, entry: str) -> None:
+        """Record a reply that was written again: what it replaced, what came before, and what changed."""
+        (self.root / "output").mkdir(exist_ok=True)
+        with open(self.root / "output" / "rp_regenerated.md", "a", encoding="utf-8") as fh:
+            fh.write(entry.rstrip() + "\n\n")
+
     def append_feedback(self, details: str, text: str) -> None:
         """Record what a person said about the writing when a scene was concluded."""
         stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

@@ -108,6 +108,68 @@ def test_a_circling_arrows_reaction_writes_the_latest_reply_again(docs, notes_on
     run(go())
 
 
+def test_a_reply_written_again_is_recorded_with_what_came_before_and_what_changed(docs, notes_on_file):
+    import os
+    import time
+    from datetime import datetime, timezone
+
+    async def go():
+        cog, model = make_roleplay(docs)
+        channel = Channel(1)
+        channel.name = "harbour"
+        cog.bot.get_channel = lambda channel_id: channel
+        for line in ("Rook, mind the step.", "Rook, the tide is in.", "The gulls are loud today.", "Wren, is the lamp lit?"):
+            await say(cog, channel, line)
+        first = channel.log[-1]
+        first.created_at = datetime.fromtimestamp(time.time() - 600, timezone.utc)  # posted ten minutes ago
+        record = docs.root / "output" / "rp_regenerated.md"
+        sheets = docs.root / "characters"
+        for sheet_file in sheets.glob("*.md"):
+            os.utime(sheet_file, (time.time() - 9 * 86400,) * 2)  # no notes touched lately
+
+        model.text = 'Wren: "It has been lit since dusk."'
+        await cog.on_raw_reaction_add(reaction(channel, first))
+        text = record.read_text(encoding="utf-8")
+        assert "| Wren | try 1 at this reply | #harbour" in text and "- Model: fake-model | style: " in text
+        assert "- Changes: the same speaker; 13 words before, 6 after; " in text and "- Notes:" not in text
+        before = text.split("### Before it\n")[1].split("\n\n### Replaced")[0].splitlines()
+        assert len(before) == 3 and before[-1] == "**Dana:** Wren, is the lamp lit?", "the three messages before it"
+        assert "Rook, mind the step." not in text
+        assert '### Replaced\n*She looks up from the lamp.* "You came by boat in this fog?"' in text
+        assert '### Written instead\n"It has been lit since dusk."' in text
+
+        # A note on the character is put right, and the reply asked for again: that points at the notes.
+        os.utime(sheets / "wren.md", None)
+        model.text = "Rook: *He shrugs.*"
+        await cog.on_raw_reaction_add(reaction(channel, first))
+        second = record.read_text(encoding="utf-8").split("\n## ")[-1]
+        assert "| Rook | try 2 at this reply |" in second and "the speaker changed from Wren to Rook" in second
+        assert ("- Notes: The notes on Wren changed after the replaced try was written and before this one. "
+                "This may have been a notes issue, not a writing one.") in second
+
+        cog.cfg.rp.record_regenerated = False
+        await cog.on_raw_reaction_add(reaction(channel, first))
+        assert record.read_text(encoding="utf-8").count("\n## ") == 1, "turned off, nothing more is kept"
+    run(go())
+
+
+def test_someone_elses_private_scene_is_recorded_without_its_words(docs, notes_on_file):
+    async def go():
+        cog, model = make_roleplay(docs)
+        record = docs.root / "output" / "rp_regenerated.md"
+        for user, place in ((MEMBER, DM(5)), (OWNER, DM(6))):
+            cog.bot.get_channel = lambda channel_id, place=place: place
+            await say(cog, place, "Wren, are you there?", user=user)
+            model.text = 'Wren: "I am here, by the lamp."'
+            await cog.on_raw_reaction_add(reaction(place, place.log[-1], user=user))
+            model.text = 'Wren: *She looks up from the lamp.* "You came by boat in this fog?"'
+        theirs, mine = record.read_text(encoding="utf-8").split("\n## ")
+        assert "| a direct message\n" in theirs and "The words are not recorded" in theirs
+        assert "by the lamp" not in theirs and "are you there" not in theirs and "- Changes: the same speaker" in theirs
+        assert "| a direct message (the owner's)\n" in mine and "by the lamp" in mine and "are you there" in mine
+    run(go())
+
+
 def test_a_long_reply_in_several_messages_is_written_again_as_one(docs, notes_on_file):
     async def go():
         cog, model = make_roleplay(docs)

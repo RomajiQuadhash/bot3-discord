@@ -158,6 +158,13 @@ read_ooc = true
 # scene has it written again, in place of what it said. Only the latest reply:
 # an earlier one has been answered. false turns this off.
 regenerate = true
+# Keep a record of each reply written again, in output/rp_regenerated.md in
+# the docs folder: the three messages before it, the reply that was replaced,
+# the one written instead, what differs between them, and whether the notes
+# on anyone in the scene changed around then (which points at the notes, not
+# the writing). From a direct message only the owner's own scenes are kept
+# in words; for anyone else's, only that it happened and the figures.
+record_regenerated = true
 # /rp autoplay, in a direct message: the bot writes a scene alone, every
 # character, a set number of posts at a time. It is for testing how a model
 # writes, and it keeps the model busy for a long while. Who may use it:

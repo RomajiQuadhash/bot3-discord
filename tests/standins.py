@@ -136,7 +136,7 @@ def make_roleplay(docs, **options):
     cog.logger = SimpleNamespace(info=lambda *a: None, warning=lambda *a: None, exception=lambda *a: (_ for _ in ()).throw(AssertionError(a)))
     cog._waiting, cog._since_bot, cog._trigger = {}, {}, {}
     cog._dm_checked, cog._dm_refused, cog._dm_greeted = {}, set(), set()
-    cog._auto, cog._again_busy = {}, set()
+    cog._auto, cog._again_busy, cog._tries = {}, set(), {}
     docs.voice_of = lambda message_id: ""
     return cog, bot.llm
 

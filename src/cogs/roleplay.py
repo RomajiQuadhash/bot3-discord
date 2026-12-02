@@ -172,6 +172,8 @@ class Roleplay(commands.GroupCog, name="rp"):
         # where a reply is being written again.
         self._auto: dict[int, asyncio.Task] = {}
         self._again_busy: set[int] = set()
+        # For each reply written again: how many times, and when last.
+        self._tries: dict[int, tuple[int, float]] = {}
 
     # --- deciding whether to look closer -------------------------------------
     def _in_scope(self, channel: discord.abc.Messageable) -> bool:
@@ -1021,6 +1023,8 @@ class Roleplay(commands.GroupCog, name="rp"):
         self._again_busy.add(channel.id)
         try:
             voice = self._voice_and_text(reply[0])[0]
+            replaced = "".join(self._voice_and_text(msg)[1] for msg in reply)
+            posted = getattr(reply[0], "created_at", None)
             history, _, directions = await self._scene_history(channel, before=reply[0].id)
             # The same character answers, as far as the scene allows.
             draft = await self._write(channel, history, directions, True, "" if voice == NARRATOR else voice)
@@ -1036,12 +1040,79 @@ class Roleplay(commands.GroupCog, name="rp"):
                 sent = await channel.send(chunk, allowed_mentions=discord.AllowedMentions.none())
                 self.docs.record_voice(sent.id, draft.speaker)
             self._record(draft, isinstance(channel, discord.DMChannel), " | another try")
+            try:
+                self._note_again(channel, user_id, reply[0].id, voice, replaced, posted.timestamp() if posted else 0.0, draft, history)
+            except Exception:
+                self.logger.exception("Could not record a reply that was written again")
             # Taken off again so that the same reaction asks again. Not possible in a direct message.
             with contextlib.suppress(discord.HTTPException, AttributeError):
                 await marked.remove_reaction(emoji, discord.Object(id=user_id))
             return True
         finally:
             self._again_busy.discard(channel.id)
+
+    def _note_again(
+        self, channel, user_id: int, message_id: int, voice: str, replaced: str, posted: float, draft: Draft,
+        history: list[SceneMessage],
+    ) -> None:
+        """Keep a record of a reply that was written again, for a later look at why replies get redone.
+
+        With it: the three messages before, what differs between the two
+        tries, and whether the notes on anyone in the scene changed around
+        then, which points at the notes and not the writing. A direct
+        message is someone's private scene: unless it is the owner's own,
+        only the fact and the figures are kept, not a word of it.
+        """
+        if not getattr(self.cfg.rp, "record_regenerated", True):
+            return
+        private = isinstance(channel, discord.DMChannel)
+        words_kept = not private or user_id == self.bot.dev_id
+        tries, last = self._tries.get(message_id, (0, 0.0))
+        since = max(posted, last)  # when the try being replaced was written
+        self._tries[message_id] = (tries + 1, time.time())
+        if len(self._tries) > 500:
+            self._tries.pop(next(iter(self._tries)))
+        settings = self.docs.channel(channel.id)
+
+        def words(text: str) -> set[str]:
+            return set(re.findall(r"[\w']+", text.lower()))
+
+        was, now = words(replaced), words(draft.text)
+        changes = [
+            "the same speaker" if same_name(voice, draft.speaker) else f"the speaker changed from {voice} to {draft.speaker}",
+            f"{len(replaced.split())} words before, {len(draft.text.split())} after",
+            f"{round(100 * len(now - was) / max(1, len(now)))}% of the words in the new one were not in the old",
+        ]
+        notes = []
+        for name in dict.fromkeys([voice, draft.speaker, *draft.casting.cast]):
+            path = self.docs.sheet_path(name)
+            if name == NARRATOR or not path.exists():
+                continue
+            changed = path.stat().st_mtime
+            if since and changed > since:
+                notes.append(f"The notes on {name} changed after the replaced try was written and before this one. "
+                             "This may have been a notes issue, not a writing one.")
+            elif since and since - changed < 24 * 3600:
+                notes.append(f"The notes on {name} changed in the day before the replaced try was written. "
+                             "This could be a notes issue.")
+        where = ("a direct message (the owner's)" if words_kept else "a direct message") if private else f"#{getattr(channel, 'name', channel.id)}"
+        lines = [
+            f"## {time.strftime('%Y-%m-%d %H:%M:%S')} | {draft.speaker} | try {tries + 1} at this reply | {where}",
+            f"- Model: {draft.result.model} | style: {self._style(settings)} | length: {settings.length}"
+            + (" | written alone" if settings.scene_auto else ""),
+            "- Changes: " + "; ".join(changes) + ".",
+            *(f"- Notes: {line}" for line in notes),
+        ]
+        if words_kept:
+            before = history[-3:]
+            lines += [
+                "", "### Before it", *(f"**{m.author}{' (the bot)' if m.is_bot else ''}:** {m.text}" for m in before),
+                *([] if before else ["(nothing: it opened the scene)"]),
+                "", "### Replaced", replaced, "", "### Written instead", draft.text,
+            ]
+        else:
+            lines += ["", "(The words are not recorded: this was someone's private scene.)"]
+        self.docs.append_regenerated("\n".join(lines))
 
     # --- a scene the bot opens ---------------------------------------------------
     async def _open_scene(self, channel, by: str, setup: str) -> None:
