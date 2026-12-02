@@ -43,6 +43,11 @@ naturally react. Someone not listed above may speak if the scene calls for them;
 build them from their name, the setting and how others treat them. Use \
 "Narrator" only for pure description in which no character acts.
 {notes_rule}
+- The notes say what is true of a character. They are not lines for the character to \
+speak. Show who someone is through what they do, choose and notice. A character does not \
+describe themselves, explain their own nature or announce their own tastes aloud. If \
+someone asks, they answer as that person really would, which is often with less than the \
+notes say.
 - A character here may share a name with someone from a published book, show or \
 game. They are not that character. Bring in nothing from the published work: no \
 titles, history, powers or relationships that are not in the notes or the scene.
