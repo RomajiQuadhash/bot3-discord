@@ -421,6 +421,41 @@ half: whether the writing is any good.
 Replies in a direct message are not written to `output/rp_output.md`,
 autoplay included: only that a reply was made, and its timings.
 
+## Rebuilding the notes from the command line
+
+`/notes rebuild` and `/notes sample` can also be asked for from outside
+Discord, with one thing the commands cannot do: name a model server to
+take the notes for that one job. Run it from the repository folder while
+the bot is running:
+
+```
+.venv\Scripts\python tools\rebuild_notes.py descriptions
+.venv\Scripts\python tools\rebuild_notes.py everything
+.venv\Scripts\python tools\rebuild_notes.py sample --where "a channel" --limit 200 --label trial
+```
+
+- **The tool only asks.** It leaves a request in `state/` in the docs
+  folder. The bot, which is the one thing that reads the server, picks it
+  up within a few seconds and does the work, exactly as the command would.
+  If the bot is not running, the request waits until it is.
+- **`--url` and `--model`** name a chat-completions server to take the
+  notes for this job. Nothing in `settings.toml` changes, and the bot
+  goes back to its usual note-taker when the job is done. This is the way
+  to rebuild with a larger model on a rented machine, or to take the same
+  sample with two models and compare. A key is read by the bot from
+  `NOTES_LLM_API_KEY` in `.env`.
+- **Taking notes sends the model everything the bot reads.** A server
+  that is not on this machine or network has to be allowed for the job
+  with `--send-outside`.
+- **`--same-machine`** says the server at `--url` is on this PC, so notes
+  and replies must take turns. Without it the bot assumes another machine
+  is doing the work and keeps the local model free for replies.
+- **`--wait`** stays until the job is done and prints how it went.
+  `--show` prints the request on file and its state. `--cancel` withdraws
+  one the bot has not started. `/status` in Discord shows progress.
+- One request at a time. A job cut short by a restart carries on from its
+  last finished batch, with the same model.
+
 ## Summing up the corrections
 
 The bot keeps three records of being corrected: each reply written again

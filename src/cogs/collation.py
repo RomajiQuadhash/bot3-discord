@@ -16,6 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import discord
+from decouple import config
 from discord import Interaction, app_commands
 from discord.ext import commands, tasks
 
@@ -40,11 +41,15 @@ from rp.content import RESTRICTED_TEXT
 from rp.docs import DocsStore
 from rp.progress import Progress, summary_line
 from rp.rules import ChannelRules, Rule, normalise
+from services.llm import LlamaCppBackend
 from settings import resolve_path
 
 
 
 # What names mean: other names for a sheet, words of the setting, people, and who posts here.
+# A job asked for from the command line, with tools/rebuild_notes.py: what was
+# asked, and how it is going. The bot reads Discord; the tool only asks.
+TOOL_REQUEST = "tool-request.json"
 NAME_LISTS = ("aliases.json", "words.json", "people.json", "players.json")
 
 
@@ -96,9 +101,85 @@ class Collation(commands.Cog):
         if self.cfg.interval_minutes > 0:
             self.periodic.change_interval(minutes=self.cfg.interval_minutes)
             self.periodic.start()
+        self._tool_watch = asyncio.create_task(self._watch_tool_requests())
 
     async def cog_unload(self) -> None:
         self.periodic.cancel()
+        watch = getattr(self, "_tool_watch", None)
+        if watch is not None:
+            watch.cancel()
+
+    # --- jobs asked for from the command line ------------------------------------
+    async def _watch_tool_requests(self) -> None:
+        """Look every few seconds for a job asked for with tools/rebuild_notes.py, and do it."""
+        await self.bot.wait_until_ready()
+        while True:
+            await asyncio.sleep(5)
+            try:
+                await self.run_tool_request()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                self.logger.exception("A job asked for from the command line failed")
+
+    async def run_tool_request(self) -> str:
+        """Do the rebuild or sample a tool has asked for, if one is waiting. Returns its summary, or ''.
+
+        The request may name a model server to take the notes for this one
+        job: a larger model than the bot runs, on a machine or service the
+        owner chose. It is used for the job and put away after; the setting
+        in [notes_llm] is not touched. A job cut short by a restart is still
+        marked as running, and is picked up again: a rebuild or a sample
+        carries on from its last finished batch.
+        """
+        path = self.docs.root / "state" / TOOL_REQUEST
+        if not path.exists() or self._running.locked():
+            return ""
+        request = json.loads(path.read_text(encoding="utf-8"))
+        if request.get("state") not in ("waiting", "running"):
+            return ""
+
+        def mark(**changes) -> None:
+            request.update(changes)
+            path.write_text(json.dumps(request, indent=2), encoding="utf-8")
+
+        job = request.get("job", "descriptions")
+        mark(state="running", started=request.get("started") or time.strftime("%Y-%m-%d %H:%M"))
+        usual, borrowed = getattr(self.bot, "notes_llm", None), None
+        try:
+            if request.get("url"):
+                named = getattr(self.bot.settings, "notes_llm", None)
+                borrowed = LlamaCppBackend(
+                    request["url"], model=request.get("model") or "its own model",
+                    timeout=getattr(named, "timeout_seconds", 600), api_key=config("NOTES_LLM_API_KEY", default=""),
+                )
+                self.bot.notes_llm, self._tool_same_machine = borrowed, bool(request.get("same_machine"))
+                self.logger.info(f"For this job, notes are taken by {borrowed.model} on a server named on the command line")
+            if job == "sample":
+                wanted = {"where": request.get("where", ""), "limit": int(request.get("limit") or 0),
+                          "label": self.sample_label(request.get("label", ""))}
+                (self.docs.root / "state" / "sample.json").write_text(json.dumps(wanted), encoding="utf-8")
+                summary = await self.sample()
+            elif job == "everything":
+                summary = await self.rebuild_everything()
+            else:
+                summary = await self.rebuild_canon()
+            mark(state="done", finished=time.strftime("%Y-%m-%d %H:%M"), summary=summary)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            mark(state="failed", finished=time.strftime("%Y-%m-%d %H:%M"), summary=f"{type(exc).__name__}: {exc}")
+            raise
+        finally:
+            if borrowed is not None:
+                self.bot.notes_llm, self._tool_same_machine = usual, None
+                try:
+                    await borrowed.aclose()
+                except Exception:
+                    pass
+        what = {"sample": "sample", "everything": "full rebuild"}.get(job, "rebuild from the descriptions")
+        await self._tell_owner(f"The {what} asked for from the command line has finished. {summary}")
+        return summary
 
     # The first run of the loop happens as soon as the bot is ready: that is
     # the catch-up on wake.
@@ -308,7 +389,10 @@ class Collation(commands.Cog):
     def _notes_elsewhere(self) -> bool:
         """Whether notes are taken on another machine, so that replies here have nothing to wait for."""
         named = getattr(self.bot.settings, "notes_llm", None)
-        return self._notes_llm() is not self.bot.llm and not getattr(named, "same_machine", False)
+        # A server named for one job from the command line says for itself where it is.
+        for_this_job = getattr(self, "_tool_same_machine", None)
+        same_machine = getattr(named, "same_machine", False) if for_this_job is None else for_this_job
+        return self._notes_llm() is not self.bot.llm and not same_machine
 
     async def _politely(self, make_work):
         """Run one piece of model work, giving way whenever a roleplay reply wants the model.

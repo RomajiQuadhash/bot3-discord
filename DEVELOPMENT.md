@@ -139,6 +139,7 @@ of it is ever committed.
 | `logs/bot.log` | The log: counts, timings, errors, never message text | `Bot._log_to_file` |
 | `progress.html`, `state/progress.json` | Progress of a long read | `rp/progress.py` |
 | `tidy-report.md` | Every note the bot itself moved or removed | `Collator._report` |
+| `state/tool-request.json` | A rebuild or sample asked for with `tools/rebuild_notes.py`: what was asked, the model named for it, and how it went | `Collation.run_tool_request` |
 | `state/split-tried.json` | Long notes the model was asked to split, and what they became, so that none is tried twice | `Collator.split_on_file` |
 | `state/checks.jsonl` | Each verdict a person gave on a note drawn at random; `checks-<time>.jsonl` are earlier rounds | `rp/check.py` |
 | `samples/<label>/` | Notes taken apart from the live ones, to compare note-taking models: sheets, `summary.txt`, and `done.json` (how far it got) | `Collation.sample` |
