@@ -312,11 +312,46 @@ def test_a_person_who_writes_in_an_autoplay_scene_takes_the_players_side(docs, n
         assert "writing the other side" not in model.system and model.next_turn == "Wren"
         assert "Rook" in model.system.split("## Players' characters")[1].split("\n")[1], "Rook stays the player's"
 
-        # With no starter, autoplay carries on what is there.
+        # With no starter a box opens. A scene is here, so it may be sent empty, and that carries the scene on.
+        asked = Interaction(dm, user=OWNER, name="Pat")
+        await rpc.Roleplay.autoplay.callback(cog, asked, messages=2)
+        form = asked.modal
+        assert asked.text is None and form.title == "Autoplay: 2 posts" and not form.starter.required
+        assert form.starter.placeholder == "Leave empty to carry on the scene already here."
         again = Interaction(dm, user=OWNER, name="Pat")
-        await rpc.Roleplay.autoplay.callback(cog, again, messages=2)
+        await form.on_submit(again)
         await cog._auto[5]
         assert again.text == "-# Autoplay: carrying the scene on for 2 posts." and "oil can" in " ".join(model.scene)
+    run(go())
+
+
+def test_autoplay_with_no_starter_opens_a_box_for_one(docs, notes_on_file):
+    async def go():
+        cog, _ = make_roleplay(docs)
+        model = cog.bot.llm = InTurn()
+        dm = DM(7)
+        asked = Interaction(dm, user=OWNER, name="Pat")
+        await rpc.Roleplay.autoplay.callback(cog, asked, messages=2, player="rook")
+        form = asked.modal
+        # Nothing is here to carry on, so a starter is needed: the box will not be sent without one.
+        assert asked.text is None and form.starter.required and form.player.default == "rook"
+        assert model.prompts == [] and cog._auto == {}, "closing the box starts nothing"
+
+        form.starter._value = "Wren trims the lamp.\n\nRook waits at the door, hat in hand."
+        form.player._value = "rook"
+        sent = Interaction(dm, user=OWNER, name="Pat")
+        await form.on_submit(sent)
+        await cog._auto[7]
+        assert "a player's as **Rook**, starting" in dm.sent[0]
+        assert dm.sent[0].endswith("\nWren trims the lamp.\n\nRook waits at the door, hat in hand."), "a box keeps its lines"
+        assert [post.content.split("\n")[0] for post in dm.log[1:3]] == ["**Wren**", "**Rook**"]
+
+        # Sent with nothing but spaces where there is no scene: said plainly, and nothing starts.
+        empty = rpc.AutoplayForm(cog, 2, "", "", False)
+        empty.starter._value = "   "
+        nothing = Interaction(DM(8), user=OWNER, name="Pat")
+        await empty.on_submit(nothing)
+        assert nothing.private and nothing.text == "-# There is no scene here to carry on. Give a starter."
     run(go())
 
 
@@ -329,9 +364,7 @@ def test_autoplay_is_the_owners_and_for_direct_messages(docs, notes_on_file):
         member = Interaction(DM(6))
         await rpc.Roleplay.autoplay.callback(cog, member, messages=3, starter="A storm.")
         assert member.private and "the owner's to use" in member.text
-        nothing = Interaction(DM(7), user=OWNER)
-        await rpc.Roleplay.autoplay.callback(cog, nothing, messages=3)
-        assert nothing.text == "-# There is no scene here to carry on. Give a starter."
+        assert server.modal is None and member.modal is None, "no box for someone who may not use it"
         assert model.prompts == [] and cog._auto == {}
 
         cog.cfg.rp.autoplay, cog.cfg.rp.autoplay_max_messages = "everyone", 2

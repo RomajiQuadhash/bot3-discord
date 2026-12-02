@@ -354,8 +354,9 @@ post after that is the player's character again. If the starter does not
 make plain who the player is, name them with `player`. It writes the number
 of posts you gave, counting both sides, then offers **Continue** (as many
 again) and **Conclude with feedback**. Send a message of your own at any
-time to stop it and take the player's side yourself. Without a starter it
-carries on the scene already there.
+time to stop it and take the player's side yourself. Leave the starter out
+and a box opens for it, with room for several lines; where a scene is
+already there, send the box empty to carry that scene on.
 `autoplay` in `[rp]` opens it to everyone who may message the bot, or turns
 it off; `autoplay_max_messages` caps one run.
 

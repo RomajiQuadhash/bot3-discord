@@ -131,6 +131,36 @@ class FeedbackForm(discord.ui.Modal):
         await self.cog.conclude(i, self.feedback.value or "")
 
 
+class AutoplayForm(discord.ui.Modal):
+    """A box for the starter of an autoplay scene, which can run to several lines."""
+
+    def __init__(self, cog: "Roleplay", count: int, capped: str, player: str, scene_here: bool) -> None:
+        super().__init__(title=f"Autoplay: {count} posts"[:45])
+        self.cog, self.count, self.capped = cog, count, capped
+        self.starter = discord.ui.TextInput(
+            label="The player's opening post",
+            style=discord.TextStyle.paragraph,
+            placeholder=("Leave empty to carry on the scene already here." if scene_here
+                         else "Written as the player would write it. My side answers it."),
+            max_length=MAX_OPENING,
+            # With no scene to carry on, there is nothing for me to answer without one.
+            required=not scene_here,
+        )
+        self.player = discord.ui.TextInput(
+            label="The player's character (optional)",
+            default=player.strip()[:80] or None,
+            placeholder="Only if the opening does not make it plain.",
+            max_length=80,
+            required=False,
+        )
+        self.add_item(self.starter)
+        self.add_item(self.player)
+
+    async def on_submit(self, i: Interaction) -> None:
+        channel = await self.cog._dm_channel(i)
+        await self.cog._begin_autoplay(i, channel, self.count, self.capped, self.starter.value or "", self.player.value or "")
+
+
 class AutoplayView(discord.ui.View):
     """What to do when the posts asked for have been written: more of them, or an end."""
 
@@ -1421,7 +1451,7 @@ class Roleplay(commands.GroupCog, name="rp"):
     @app_commands.command(name="autoplay", description="In a direct message: I write both sides of a scene, a set number of posts at a time. For testing.")
     @app_commands.describe(
         messages="How many posts I write, counting both sides, before stopping to ask what next.",
-        starter="The player's opening post. Leave empty to carry on the scene already here.",
+        starter="The player's opening post. Leave empty and a box opens for it.",
         player="The character the player's side writes, if the starter does not make it plain.",
     )
     @app_commands.autocomplete(player=_character_autocomplete)
@@ -1438,8 +1468,19 @@ class Roleplay(commands.GroupCog, name="rp"):
         most = int(getattr(self.cfg.rp, "autoplay_max_messages", 20))
         count = max(1, min(int(messages), most))
         channel = await self._dm_channel(i)
-        starter = " ".join(starter.split())[:MAX_OPENING]
         capped = f" (the most at a time is {most})" if count < messages else ""
+        if not starter.strip():
+            # A starter is what my side answers, and it can run to several lines: a box takes it.
+            # Where a scene is already here, the box may be sent empty to carry that on.
+            scene_here = bool((await self._scene_history(channel))[0])
+            await i.response.send_modal(AutoplayForm(self, count, capped, player, scene_here))
+            return
+        # A command option is one line.
+        await self._begin_autoplay(i, channel, count, capped, " ".join(starter.split()), player)
+
+    async def _begin_autoplay(self, i: Interaction, channel, count: int, capped: str, starter: str, player: str) -> None:
+        """Start autoplay from a starter, or with none carry on the scene already here."""
+        starter = starter.strip()[:MAX_OPENING]
         if not starter:
             if not (await self._scene_history(channel))[0]:
                 await i.response.send_message("-# There is no scene here to carry on. Give a starter.", ephemeral=True)
