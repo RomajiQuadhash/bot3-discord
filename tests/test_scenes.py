@@ -256,7 +256,8 @@ def test_autoplay_writes_both_sides_in_turn_and_asks_what_next(docs, notes_on_fi
         assert "| the player's side" in (docs.root / "output" / "rp_output.md").read_text(encoding="utf-8")
 
         view = dm.log[-1].view
-        assert [button.label for button in view.children] == ["Continue: 4 more", "Conclude with feedback"]
+        assert [button.item.label for button in view.children] == ["Continue: 4 more", "Conclude with feedback"]
+        assert view.timeout is None and [button.item.custom_id for button in view.children] == ["autoplay|more|4", "autoplay|end|4"]
         press = Interaction(dm, user=OWNER, name="Pat")
         await view.children[0].callback(press)
         await cog._auto[5]
@@ -272,6 +273,40 @@ def test_autoplay_writes_both_sides_in_turn_and_asks_what_next(docs, notes_on_fi
         kept = (docs.root / "output" / "rp_feedback.md").read_text(encoding="utf-8")
         assert "4 posts of mine, 5 from people" in kept and "autoplay | direct message" in kept and "Rook repeats himself." in kept
         assert not docs.channel(5).scene_auto
+    run(go())
+
+
+def test_the_autoplay_buttons_still_work_after_a_restart(docs, notes_on_file):
+    async def go():
+        cog, _ = make_roleplay(docs)
+        model = cog.bot.llm = InTurn()
+        dm = DM(5)
+        await rpc.Roleplay.autoplay.callback(
+            cog, Interaction(dm, user=OWNER, name="Pat"), messages=2, starter="Rook knocks at the lighthouse door and calls for Wren.")
+        await cog._auto[5]
+
+        # A restart: nothing of the run is left in memory, only the message with its buttons and what is on disk.
+        again, _ = make_roleplay(docs)
+        model = again.bot.llm = InTurn()
+        again.bot.cogs = {"rp": again}
+        press = Interaction(dm, user=OWNER, name="Pat")
+        press.client = again.bot
+        button = await rpc.AutoplayButton.from_custom_id(press, None, {"what": "more", "count": "2"})
+        await button.callback(press)
+        await again._auto[5]
+        assert press.edits == [{"view": None}] and len(model.prompts) == 2
+        assert [post.content.split("\n")[0] for post in dm.log[1:3] + dm.log[4:6]] == ["**Wren**", "**Rook**", "**Wren**", "**Rook**"]
+
+        end = Interaction(dm, user=OWNER, name="Pat")
+        end.client = again.bot
+        await (await rpc.AutoplayButton.from_custom_id(end, None, {"what": "end", "count": "2"})).callback(end)
+        assert end.modal.title == "Conclude this scene"
+
+        # Not for someone else, and not on the server.
+        other = Interaction(DM(6))
+        other.client = again.bot
+        await (await rpc.AutoplayButton.from_custom_id(other, None, {"what": "more", "count": "2"})).callback(other)
+        assert other.private and "not yours to press" in other.text and 6 not in again._auto
     run(go())
 
 

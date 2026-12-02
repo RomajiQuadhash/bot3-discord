@@ -161,26 +161,50 @@ class AutoplayForm(discord.ui.Modal):
         await self.cog._begin_autoplay(i, channel, self.count, self.capped, self.starter.value or "", self.player.value or "")
 
 
+class AutoplayButton(discord.ui.DynamicItem[discord.ui.Button], template=r"autoplay\|(?P<what>more|end)\|(?P<count>\d+)"):
+    """A button under the notice that ends an autoplay run: more posts, or an end with feedback.
+
+    It keeps nothing in memory. What it does and how many posts it stands
+    for are carried in the button's own ID, and the scene is found from
+    where it was pressed. So it still works after the bot has been
+    restarted, where a button tied to a running program would fail with
+    Discord's "this interaction failed".
+    """
+
+    def __init__(self, what: str, count: int, cog: "Roleplay | None" = None) -> None:
+        self.what, self.count, self.cog = what, count, cog
+        label = f"Continue: {count} more" if what == "more" else "Conclude with feedback"
+        style = discord.ButtonStyle.primary if what == "more" else discord.ButtonStyle.secondary
+        super().__init__(discord.ui.Button(label=label, style=style, custom_id=f"autoplay|{what}|{count}"))
+
+    @classmethod
+    async def from_custom_id(cls, interaction: Interaction, item: discord.ui.Button, match, /):
+        cog = next((c for c in interaction.client.cogs.values() if hasattr(c, "_start_autoplay")), None)
+        return cls(match["what"], int(match["count"]), cog)
+
+    async def callback(self, i: Interaction) -> None:
+        cog = self.cog
+        if cog is None or not access.in_dm(i) or not cog._may_autoplay(i.user.id):
+            await i.response.send_message("-# That button is not yours to press here.", ephemeral=True)
+            return
+        if self.what == "end":
+            # Closing the box without sending it leaves the scene as it is.
+            await i.response.send_modal(FeedbackForm(cog))
+            return
+        channel = await cog._dm_channel(i)
+        most = int(getattr(cog.cfg.rp, "autoplay_max_messages", 20))
+        # Take the buttons away first, so the run cannot be started twice.
+        await i.response.edit_message(view=None)
+        cog._start_autoplay(channel, max(1, min(self.count, most)))
+
+
 class AutoplayView(discord.ui.View):
     """What to do when the posts asked for have been written: more of them, or an end."""
 
-    def __init__(self, cog: "Roleplay", channel, count: int) -> None:
-        super().__init__(timeout=6 * 3600)
-        self.cog, self.channel, self.count = cog, channel, count
-        more = discord.ui.Button(label=f"Continue: {count} more", style=discord.ButtonStyle.primary)
-        more.callback = self._more
-        self.add_item(more)
-        end = discord.ui.Button(label="Conclude with feedback", style=discord.ButtonStyle.secondary)
-        end.callback = self._end
-        self.add_item(end)
-
-    async def _more(self, i: Interaction) -> None:
-        await i.response.edit_message(view=None)
-        self.cog._start_autoplay(self.channel, self.count)
-
-    async def _end(self, i: Interaction) -> None:
-        # Closing the box without sending it leaves the scene as it is.
-        await i.response.send_modal(FeedbackForm(self.cog))
+    def __init__(self, cog: "Roleplay", count: int) -> None:
+        super().__init__(timeout=None)
+        self.add_item(AutoplayButton("more", count, cog))
+        self.add_item(AutoplayButton("end", count, cog))
 
 
 class Roleplay(commands.GroupCog, name="rp"):
@@ -1224,6 +1248,14 @@ class Roleplay(commands.GroupCog, name="rp"):
         self._end_scene(channel, getattr(sent, "id", 0) or settings.scene_after)
 
     # --- a scene the bot writes both sides of ------------------------------------
+    async def cog_load(self) -> None:
+        # So that the buttons under an autoplay notice work after a restart.
+        self.bot.add_dynamic_items(AutoplayButton)
+
+    def _may_autoplay(self, user_id: int) -> bool:
+        who = getattr(self.cfg.rp, "autoplay", "owner")
+        return who == "everyone" or (who == "owner" and user_id == self.bot.dev_id)
+
     def _stop_autoplay(self, channel_id: int) -> None:
         running = self._auto.pop(channel_id, None)
         if running and not running.done() and running is not asyncio.current_task():
@@ -1257,7 +1289,7 @@ class Roleplay(commands.GroupCog, name="rp"):
         await channel.send(
             f"-# Autoplay: wrote {done} of {count} posts.{short} Continue, conclude with feedback, or send a "
             "message of your own to step into the scene. A circling-arrows reaction on the last post writes it again.",
-            view=AutoplayView(self, channel, count),
+            view=AutoplayView(self, count),
         )
 
     # --- commands ------------------------------------------------------------
@@ -1461,8 +1493,7 @@ class Roleplay(commands.GroupCog, name="rp"):
         if not access.in_dm(i):
             await i.response.send_message("-# Autoplay is for a direct message with me, not for the server.", ephemeral=True)
             return
-        who = getattr(self.cfg.rp, "autoplay", "owner")
-        if who not in ("owner", "everyone") or (who == "owner" and i.user.id != self.bot.dev_id):
+        if not self._may_autoplay(i.user.id):
             await i.response.send_message("-# Autoplay keeps the model busy for a long while, so it is the owner's to use.", ephemeral=True)
             return
         most = int(getattr(self.cfg.rp, "autoplay_max_messages", 20))
