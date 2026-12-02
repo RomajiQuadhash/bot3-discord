@@ -165,8 +165,8 @@ regenerate = true
 # the writing). From a direct message only the owner's own scenes are kept
 # in words; for anyone else's, only that it happened and the figures.
 record_regenerated = true
-# /rp autoplay, in a direct message: the bot writes a scene alone, every
-# character, a set number of posts at a time. It is for testing how a model
+# /rp autoplay, in a direct message: the bot writes both sides of a scene,
+# its own and a player's, a set number of posts at a time. It is for testing how a model
 # writes, and it keeps the model busy for a long while. Who may use it:
 # "owner", "everyone" (anyone who may message the bot), or "off".
 autoplay = "owner"

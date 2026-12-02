@@ -47,7 +47,7 @@ ROWS = (
         "out of character does the same.", dm=True),
     Row(("/rp status", "/rp characters"), "show the setup here, and who the bot has notes on.", dm=True),
     Row(("/rp world",), "sets the world a scene is in.", dm=True, dm_only=True),
-    Row(("/rp autoplay",), "the bot writes a scene alone, a set number of posts at a time, for testing.",
+    Row(("/rp autoplay",), "the bot writes both sides of a scene, a set number of posts at a time, for testing.",
         OWNER, dm=True, dm_only=True),
     # --- asking and sharing
     Row(("/discuss",), "answers a question about the world or a character from its notes, out of character.",

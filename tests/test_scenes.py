@@ -221,59 +221,102 @@ def test_concluding_ends_the_scene_and_keeps_the_feedback(docs, notes_on_file):
 
 
 # --- autoplay ---------------------------------------------------------------------------------------
-def test_autoplay_writes_a_scene_alone_and_asks_what_next(docs, notes_on_file):
+def test_autoplay_writes_both_sides_in_turn_and_asks_what_next(docs, notes_on_file):
     async def go():
         cog, _ = make_roleplay(docs)
         model = cog.bot.llm = InTurn()
         dm = DM(5)
-        i = Interaction(dm, user=OWNER)
-        await rpc.Roleplay.autoplay.callback(cog, i, messages=3, starter="Wren and Rook wait out the storm in the lighthouse.")
+        i = Interaction(dm, user=OWNER, name="Pat")
+        await rpc.Roleplay.autoplay.callback(
+            cog, i, messages=4, starter="Rook unlocks his shop at dawn and calls up to Wren at the lighthouse.")
         await cog._auto[5]
-        assert dm.sent[0].startswith("-# Autoplay: a new scene, 3 posts. I write every character.")
-        assert dm.sent[0].endswith("\nWren and Rook wait out the storm in the lighthouse.")
-        assert [text.split("\n")[0] for text in dm.sent[1:4]] == ["**Wren**", "**Rook**", "**Wren**"], "the speakers take turns"
-        assert "No person is writing in this scene" in model.system and "played by a person" not in model.system
-        assert model.scene[0].startswith("Narrator: Wren and Rook wait out the storm")
-        assert dm.sent[4].startswith("-# Autoplay: wrote 3 of 3 posts.") and 5 not in cog._auto
-        assert "written alone" in (docs.root / "output" / "rp_output.md").read_text(encoding="utf-8")
+        assert dm.sent[0].startswith("-# Autoplay: a new scene, 4 posts. I write both sides: my own, and a player's, starting")
+        assert dm.sent[0].endswith("\nRook unlocks his shop at dawn and calls up to Wren at the lighthouse.")
+        # The starter is written from Rook's side, so Rook is the player's: the bot answers as Wren, and the
+        # post after that is the player's again.
+        posts = dm.log[1:5]
+        assert [post.content.split("\n")[0] for post in posts] == ["**Wren**", "**Rook**", "**Wren**", "**Rook**"]
+        assert [docs.was_played(post.id) for post in posts] == [False, True, False, True]
+
+        mine, theirs = model.prompts[0][0]["content"], model.prompts[1][0]["content"]
+        assert "writing the other side" not in mine and "### Wren\n" in mine
+        assert "Rook" in mine.split("## Players' characters")[1].split("\n")[1], "on its own turn, Rook is not the bot's to write"
+        assert "you are writing the other side: the part a player would write" in theirs
+        assert "as the player's character, Rook" in theirs and "never for Wren" in theirs
+        assert "### Rook\n" in theirs.split("## Players' characters")[0], "on the player's turn, Rook is who it writes"
+        # From the player's chair the bot's own posts are the other person's.
+        assert [m["role"] for m in model.prompts[1][1:]] == ["user", "assistant", "user"]
+        assert model.prompts[1][2]["content"].startswith("Pat: Rook unlocks his shop")
+        assert model.prompts[1][3]["content"].startswith("Wren: Post number 1.")
+        # On its own next turn, what it wrote as the player reads as the player's.
+        assert [m["role"] for m in model.prompts[2][1:]] == ["user", "assistant", "user"]
+        assert model.prompts[2][3]["content"].startswith("Rook: Post number 2.")
+
+        assert dm.sent[5].startswith("-# Autoplay: wrote 4 of 4 posts.") and 5 not in cog._auto
+        assert "| the player's side" in (docs.root / "output" / "rp_output.md").read_text(encoding="utf-8")
 
         view = dm.log[-1].view
-        assert [button.label for button in view.children] == ["Continue: 3 more", "Conclude with feedback"]
-        press = Interaction(dm, user=OWNER)
+        assert [button.label for button in view.children] == ["Continue: 4 more", "Conclude with feedback"]
+        press = Interaction(dm, user=OWNER, name="Pat")
         await view.children[0].callback(press)
         await cog._auto[5]
-        assert press.edits == [{"view": None}] and len(model.prompts) == 6
-        assert dm.sent[-1].startswith("-# Autoplay: wrote 3 of 3 posts.")
+        assert press.edits == [{"view": None}] and len(model.prompts) == 8
+        assert dm.sent[-1].startswith("-# Autoplay: wrote 4 of 4 posts.")
 
         # Feedback from the button ends the scene, and says how it was written.
-        end = Interaction(dm, user=OWNER)
+        end = Interaction(dm, user=OWNER, name="Pat")
         await dm.log[-1].view.children[1].callback(end)
         end.modal.feedback._value = "Rook repeats himself."
-        done = Interaction(dm, user=OWNER)
+        done = Interaction(dm, user=OWNER, name="Pat")
         await end.modal.on_submit(done)
         kept = (docs.root / "output" / "rp_feedback.md").read_text(encoding="utf-8")
-        assert "6 posts of mine" in kept and "written alone | direct message" in kept and "Rook repeats himself." in kept
+        assert "4 posts of mine, 5 from people" in kept and "autoplay | direct message" in kept and "Rook repeats himself." in kept
         assert not docs.channel(5).scene_auto
     run(go())
 
 
-def test_a_person_who_writes_in_an_autoplay_scene_has_joined_it(docs, notes_on_file):
+def test_the_players_character_can_be_named_when_the_starter_does_not_show_it(docs, notes_on_file):
     async def go():
         cog, _ = make_roleplay(docs)
         model = cog.bot.llm = InTurn()
         dm = DM(5)
-        await rpc.Roleplay.autoplay.callback(cog, Interaction(dm, user=OWNER), messages=1, starter="Wren trims the lamp. Rook watches.")
+        cog.bot.get_channel = lambda channel_id: dm
+        await rpc.Roleplay.autoplay.callback(
+            cog, Interaction(dm, user=OWNER, name="Pat"), messages=2, starter="Wren trims the lamp while Rook waits at the door.", player="rook")
+        await cog._auto[5]
+        assert "a player's as **Rook**, starting" in dm.sent[0] and docs.channel(5).reserved == ["Rook"]
+        assert [post.content.split("\n")[0] for post in dm.log[1:3]] == ["**Wren**", "**Rook**"]
+        assert "### Wren\n" in model.prompts[0][0]["content"].split("## Players' characters")[0], (
+            "with the player's character named, the others the starter describes are the bot's")
+
+        # Another try at the player's post is written as the player again.
+        theirs = dm.log[2]
+        await cog.on_raw_reaction_add(reaction(dm, theirs, user=OWNER))
+        assert theirs.content == "**Rook**\nPost number 3." and "writing the other side" in model.system
+        assert docs.was_played(theirs.id)
+        assert "autoplay, the player's side" in (docs.root / "output" / "rp_regenerated.md").read_text(encoding="utf-8")
+    run(go())
+
+
+def test_a_person_who_writes_in_an_autoplay_scene_takes_the_players_side(docs, notes_on_file):
+    async def go():
+        cog, _ = make_roleplay(docs)
+        model = cog.bot.llm = InTurn()
+        dm = DM(5)
+        await rpc.Roleplay.autoplay.callback(
+            cog, Interaction(dm, user=OWNER, name="Pat"), messages=2, starter="Rook knocks at the lighthouse door and calls for Wren.")
         await cog._auto[5]
         assert docs.channel(5).scene_auto
-        await say(cog, dm, "Rook, hand me the oil.", user=OWNER, name="Pat")
+        await say(cog, dm, "Rook takes the oil can down from the shelf.", user=OWNER, name="Pat")
         assert not docs.channel(5).scene_auto
-        assert "No person is writing in this scene" not in model.system and "Pat is played by a person" in model.system
+        assert "writing the other side" not in model.system and model.next_turn == "Wren"
+        assert "Rook" in model.system.split("## Players' characters")[1].split("\n")[1], "Rook stays the player's"
 
         # With no starter, autoplay carries on what is there.
-        again = Interaction(dm, user=OWNER)
+        again = Interaction(dm, user=OWNER, name="Pat")
         await rpc.Roleplay.autoplay.callback(cog, again, messages=2)
         await cog._auto[5]
-        assert again.text == "-# Autoplay: carrying the scene on for 2 posts." and "hand me the oil" in " ".join(model.scene)
+        assert again.text == "-# Autoplay: carrying the scene on for 2 posts." and "oil can" in " ".join(model.scene)
     run(go())
 
 

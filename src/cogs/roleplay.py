@@ -92,10 +92,10 @@ OPENING_NOTE = (
     "happening. Stop at a moment that invites the player's character to act. Do not write what the player's "
     "own character says, does or thinks, and do not answer or mention the setup itself."
 )
-AUTO_NOTE = (
-    "## This scene\nNo person is writing in this scene. You write every character in it, one post at a time, "
-    "and each post moves the scene forward: something is said, done, found out or changed. Do not repeat what "
-    "an earlier post already said."
+PLAYER_NOTE = (
+    "## This turn\nIn this scene you are writing the other side: the part a player would write. Write the next "
+    "post as the player's character{who}, in answer to what has just happened: what they do and say next. Write "
+    "only for that character{others}. Move the scene forward, and do not end it."
 )
 MAX_FEEDBACK = 1500
 
@@ -109,6 +109,7 @@ class Draft:
     result: object
     casting: Casting
     plan: object
+    player: bool = False  # written as the player's side of a scene the bot writes both sides of
 
 
 class FeedbackForm(discord.ui.Modal):
@@ -698,7 +699,8 @@ class Roleplay(commands.GroupCog, name="rp"):
                     continue
                 voice, text = self._voice_and_text(msg)
                 # Consecutive chunks of one long reply read as a single turn.
-                history.append(SceneMessage(voice, text, True))
+                # A post written as the player's side of an autoplay scene is the player's.
+                history.append(SceneMessage(voice, text, not self.docs.was_played(msg.id)))
                 continue
             if msg.author.bot and msg.webhook_id is None:
                 continue
@@ -762,19 +764,21 @@ class Roleplay(commands.GroupCog, name="rp"):
         await self._post(channel, draft)
         return True
 
-    @staticmethod
-    def _alone(casting: Casting, history: list[SceneMessage]) -> Casting:
-        """The casting for a scene the bot writes alone: nobody is a player, and the speakers take turns."""
-        voices = [m.author for m in history if m.is_bot]
-        lead = casting.lead
-        if voices:
-            # Whoever of the cast spoke longest ago, and not the one who spoke last.
-            others = [name for name in casting.cast if not same_name(name, voices[-1])]
-            lead = min(
-                others, key=lambda name: max((n for n, voice in enumerate(voices) if same_name(voice, name)), default=-1)
-            ) if others else ""
-        cast = [lead, *(name for name in casting.cast if name != lead)] if lead else list(casting.cast)
-        return replace(casting, lead=lead, cast=cast, players=[], written={}, reason="written alone")
+    def _players_side(self, casting: Casting, history: list[SceneMessage], settings: ChannelSettings) -> Casting:
+        """The casting for a post written as the player, in a scene the bot writes both sides of.
+
+        The player's characters are the ones the starter was written from
+        the view of, any named as the player's when the scene began, and
+        whoever the player's side has already posted as. The characters the
+        bot's own side has voiced are, for this one post, not to be written.
+        """
+        theirs = list(dict.fromkeys([
+            *settings.reserved, *(casting.written or {}),
+            *(m.author for m in history if not m.is_bot and m.author not in (settings.scene_by, NARRATOR)),
+        ]))
+        mine = list(dict.fromkeys(m.author for m in history if m.is_bot and m.author != NARRATOR))
+        theirs = [name for name in theirs if not any(same_name(name, voiced) for voiced in mine)]
+        return Casting(True, theirs[0] if theirs else "", theirs[: self.cfg.rp.max_cast], mine, "the player's side", {})
 
     async def _write(
         self, channel, history: list[SceneMessage], directions: list[str], mentioned: bool, replied_to: str,
@@ -788,7 +792,9 @@ class Roleplay(commands.GroupCog, name="rp"):
         settings = self._settings_for(channel)
         private = isinstance(channel, discord.DMChannel)
         rp = self.cfg.rp
-        alone = private and settings.scene_auto and not opening
+        # In a scene the bot writes both sides of, the sides take turns: after
+        # a post of its own comes one written as the player.
+        as_player = private and settings.scene_auto and not opening and bool(history) and history[-1].is_bot
         if settings.scene_setup and not opening:
             directions = [
                 f"The setup this scene was begun from, given by {settings.scene_by or 'a player'}: {settings.scene_setup}",
@@ -816,12 +822,16 @@ class Roleplay(commands.GroupCog, name="rp"):
             if not casting.reply:
                 self.logger.info(f"Staying quiet: {casting.reason}")
                 return None
-            if alone:
-                casting = self._alone(casting, history)
-            if opening and casting.written:
+            if as_player:
+                casting = self._players_side(casting, history, settings)
+                # From the player's chair, the bot's posts are the other person's.
+                history = [SceneMessage(m.author, m.text, not m.is_bot) for m in history]
+            named_theirs = private and settings.scene_auto and bool(settings.reserved) and not as_player
+            if (opening or named_theirs) and casting.written:
                 # A setup says what characters are doing without playing them:
                 # "Wren finds a stranger at the door" does not make Wren the
-                # person's. Only a character they claimed is theirs.
+                # person's. Only a character they claimed is theirs. The same
+                # holds for an autoplay starter whose player's character was named.
                 back = [name for name in casting.written if not any(same_name(name, kept) for kept in settings.reserved)]
                 casting = replace(
                     casting, cast=list(dict.fromkeys([*casting.cast, *back]))[: rp.max_cast],
@@ -874,13 +884,19 @@ class Roleplay(commands.GroupCog, name="rp"):
                 played={
                     name: sheet(name, False)
                     for name in [
-                        n for n in dict.fromkeys([*settings.reserved, *(casting.written or {})])
+                        n for n in dict.fromkeys(
+                            casting.players if as_player else [*settings.reserved, *(casting.written or {})])
                         if self.docs.character_sheet(n)
                     ][:2]
                 },
             )
-            if opening or alone:
-                system += "\n\n" + (OPENING_NOTE if opening else AUTO_NOTE)
+            if opening:
+                system += "\n\n" + OPENING_NOTE
+            elif as_player:
+                system += "\n\n" + PLAYER_NOTE.format(
+                    who=f", {casting.lead}" if casting.lead else "",
+                    others=f", never for {', '.join(casting.players)}" if casting.players else "",
+                )
             partner_texts = [m.text for m in history if not m.is_bot]
             # An opening sets a scene: "auto" would match it to the length of the setup.
             length = "medium" if opening and settings.length == "auto" else settings.length
@@ -930,7 +946,7 @@ class Roleplay(commands.GroupCog, name="rp"):
             # speaking for a person, or for a character a player has claimed.
             self.logger.warning("Dropped a reply written as a player or a player's character")
             return None
-        return Draft(speaker, text, result, casting, plan)
+        return Draft(speaker, text, result, casting, plan, as_player)
 
     def _chunks(self, speaker: str, text: str) -> list[str]:
         """A reply as the messages it is posted in: Discord takes only so much in one."""
@@ -942,8 +958,10 @@ class Roleplay(commands.GroupCog, name="rp"):
         for chunk in self._chunks(draft.speaker, draft.text):
             sent = await channel.send(chunk, allowed_mentions=discord.AllowedMentions.none())
             self.docs.record_voice(sent.id, draft.speaker)
+            if draft.player:
+                self.docs.record_played(sent.id)
         self._since_bot[channel.id] = 0
-        self._record(draft, isinstance(channel, discord.DMChannel))
+        self._record(draft, isinstance(channel, discord.DMChannel), " | the player's side" if draft.player else "")
 
     def _record(self, draft: Draft, private: bool, note: str = "") -> None:
         """Keep a reply in the output file, with how it was made."""
@@ -1039,7 +1057,10 @@ class Roleplay(commands.GroupCog, name="rp"):
             for chunk in chunks[1:]:
                 sent = await channel.send(chunk, allowed_mentions=discord.AllowedMentions.none())
                 self.docs.record_voice(sent.id, draft.speaker)
-            self._record(draft, isinstance(channel, discord.DMChannel), " | another try")
+                if draft.player:
+                    self.docs.record_played(sent.id)
+            self._record(
+                draft, isinstance(channel, discord.DMChannel), " | another try" + (" | the player's side" if draft.player else ""))
             try:
                 self._note_again(channel, user_id, reply[0].id, voice, replaced, posted.timestamp() if posted else 0.0, draft, history)
             except Exception:
@@ -1099,7 +1120,7 @@ class Roleplay(commands.GroupCog, name="rp"):
         lines = [
             f"## {time.strftime('%Y-%m-%d %H:%M:%S')} | {draft.speaker} | try {tries + 1} at this reply | {where}",
             f"- Model: {draft.result.model} | style: {self._style(settings)} | length: {settings.length}"
-            + (" | written alone" if settings.scene_auto else ""),
+            + (" | autoplay" + (", the player's side" if draft.player else "") if settings.scene_auto else ""),
             "- Changes: " + "; ".join(changes) + ".",
             *(f"- Notes: {line}" for line in notes),
         ]
@@ -1164,7 +1185,7 @@ class Roleplay(commands.GroupCog, name="rp"):
                     f"style: {self._style(settings)}", f"length: {settings.length}",
                     f"{len(mine)} posts of mine, {len(history) - len(mine)} from people",
                     "voices: " + ", ".join(dict.fromkeys(m.author for m in mine)) if mine else "",
-                    "written alone" if settings.scene_auto else "",
+                    "autoplay" if settings.scene_auto else "",
                     "direct message" if private else "",
                     f"from {i.user.id}",
                 ])),
@@ -1172,7 +1193,7 @@ class Roleplay(commands.GroupCog, name="rp"):
             )
         self._end_scene(channel, getattr(sent, "id", 0) or settings.scene_after)
 
-    # --- a scene the bot writes alone --------------------------------------------
+    # --- a scene the bot writes both sides of ------------------------------------
     def _stop_autoplay(self, channel_id: int) -> None:
         running = self._auto.pop(channel_id, None)
         if running and not running.done() and running is not asyncio.current_task():
@@ -1187,7 +1208,7 @@ class Roleplay(commands.GroupCog, name="rp"):
         self._auto[channel.id] = asyncio.create_task(self._autoplay(channel, count))
 
     async def _autoplay(self, channel, count: int) -> None:
-        """Write `count` posts of the scene one after another, then ask what next."""
+        """Write `count` posts of the scene one after another, its own side and the player's in turn, then ask what next."""
         done = failed = 0
         try:
             while done < count and failed < 2:
@@ -1397,12 +1418,16 @@ class Roleplay(commands.GroupCog, name="rp"):
                 self._reserve(channel.id, name, "`/rp release`")
         self._waiting[channel.id] = asyncio.create_task(self._open_scene(channel, i.user.display_name, setup))
 
-    @app_commands.command(name="autoplay", description="In a direct message: I write a scene alone, a set number of posts at a time. For testing.")
+    @app_commands.command(name="autoplay", description="In a direct message: I write both sides of a scene, a set number of posts at a time. For testing.")
     @app_commands.describe(
-        messages="How many posts I write before stopping to ask what next.",
-        starter="How the scene opens. Leave empty to carry on the scene already here.",
+        messages="How many posts I write, counting both sides, before stopping to ask what next.",
+        starter="The player's opening post. Leave empty to carry on the scene already here.",
+        player="The character the player's side writes, if the starter does not make it plain.",
     )
-    async def autoplay(self, i: Interaction, messages: app_commands.Range[int, 1, 50], starter: str = "") -> None:
+    @app_commands.autocomplete(player=_character_autocomplete)
+    async def autoplay(
+        self, i: Interaction, messages: app_commands.Range[int, 1, 50], starter: str = "", player: str = ""
+    ) -> None:
         if not access.in_dm(i):
             await i.response.send_message("-# Autoplay is for a direct message with me, not for the server.", ephemeral=True)
             return
@@ -1422,9 +1447,11 @@ class Roleplay(commands.GroupCog, name="rp"):
             await i.response.send_message(f"-# Autoplay: carrying the scene on for {count} posts{capped}.")
             self._start_autoplay(channel, count)
             return
+        theirs = (self._known_character(player) or " ".join(player.split())[:80]) if player.strip() else ""
         await i.response.send_message(
-            (f"-# Autoplay: a new scene, {count} posts{capped}. I write every character. Send a message to step "
-             f"in, or `/conclude` to end it.\n{starter}")[:2000],
+            (f"-# Autoplay: a new scene, {count} posts{capped}. I write both sides: my own, and a player's"
+             + (f" as **{theirs}**" if theirs else "") + ", starting from this post of theirs. Send a message "
+             f"to step in, or `/conclude` to end it.\n{starter}")[:2000],
             allowed_mentions=discord.AllowedMentions.none(),
         )
         sent = await i.original_response()
@@ -1434,10 +1461,11 @@ class Roleplay(commands.GroupCog, name="rp"):
             waiting.cancel()
         settings = self.docs.channel(channel.id)
         settings.mode = "rp"
-        # The starter belongs to nobody in the scene: it is told, not played.
-        settings.scene_after, settings.scene_opening, settings.scene_by = getattr(sent, "id", 0), starter, NARRATOR
+        # The starter is the player's first post. Whoever it is written from the
+        # view of is theirs, so my own side answers as someone else.
+        settings.scene_after, settings.scene_opening, settings.scene_by = getattr(sent, "id", 0), starter, i.user.display_name
         settings.scene_open, settings.scene_auto = False, True
-        settings.scene_setup, settings.reserved = "", []
+        settings.scene_setup, settings.reserved = "", [theirs] if theirs else []
         self.docs.save_channel(channel.id, settings)
         self._since_bot.pop(channel.id, None)
         self._start_autoplay(channel, count)

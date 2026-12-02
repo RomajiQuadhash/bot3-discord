@@ -401,11 +401,19 @@ half: whether the writing is any good.
   scene had, so feedback on two models can be set side by side. The scene's
   own text is not copied there. Anyone in a scene can conclude it, as
   anyone can start one.
-- **`/rp autoplay <messages> [starter]`**, in a direct message, has the bot
-  write a scene alone: every character, taking turns, for as many posts as
-  you say. Then it stops and offers **Continue** and **Conclude with
-  feedback**. Send a message of your own at any time and it stops and you
-  are in the scene. With no starter it carries on the scene already there.
+- **`/rp autoplay <messages> [starter] [player]`**, in a direct message,
+  has the bot write both sides of a scene: its own, exactly as it would
+  write in any scene, and a player's. The starter is the player's first
+  post. A starter written from Wren's point of view makes Wren the
+  player's, so the bot's side answers as someone else, and the post after
+  is Wren again. Where the starter does not show whose view it is from, or
+  describes several characters, say who with `player`. The count is of
+  posts on both sides. Then it stops and offers **Continue** and **Conclude
+  with feedback**. Send a message of your own at any time and it stops and
+  you have the player's side. With no starter it carries on the scene
+  already there. The bot's own posts are written by the same code as any
+  reply, so what you see is what a real scene would get; the player's posts
+  are the model's guess at a partner.
   It is yours alone unless `autoplay = "everyone"` in `[rp]`, because it
   keeps the model busy: at the local model's speed, ten posts is a quarter
   of an hour or more. `autoplay_max_messages` caps one run.

@@ -97,7 +97,8 @@ class ChannelSettings:
     # A scene the bot was asked to open itself: the setup it was given, which
     # stays in force as a direction for the whole scene.
     scene_setup: str = ""
-    # A scene the bot is writing alone, every character, in a direct message.
+    # A scene the bot is writing both sides of, in a direct message: its own
+    # part, and the part a player would write.
     scene_auto: bool = False
     # Characters the bot must not play in the current scene, because a person
     # has claimed them. Emptied when a new scene starts. See rp.cast.decide.
@@ -299,6 +300,19 @@ class DocsStore:
         voices[str(message_id)] = character
         trimmed = dict(list(voices.items())[-keep:])
         (self.root / "state" / "voices.json").write_text(json.dumps(trimmed), encoding="utf-8")
+
+    # --- posts the bot wrote as the player, in a scene it writes both sides of ----
+    def _played(self) -> list[int]:
+        path = self.root / "state" / "played.json"
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+    def was_played(self, message_id: int) -> bool:
+        """Whether one of the bot's own messages was written as the player's side of a scene."""
+        return message_id in self._played()
+
+    def record_played(self, message_id: int, keep: int = 500) -> None:
+        played = [*self._played(), message_id][-keep:]
+        (self.root / "state" / "played.json").write_text(json.dumps(played), encoding="utf-8")
 
     # --- output file ------------------------------------------------------
     def append_regenerated(self, entry: str) -> None:
