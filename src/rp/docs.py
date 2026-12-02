@@ -94,6 +94,11 @@ class ChannelSettings:
     scene_opening: str = ""
     scene_by: str = ""
     scene_open: bool = False
+    # A scene the bot was asked to open itself: the setup it was given, which
+    # stays in force as a direction for the whole scene.
+    scene_setup: str = ""
+    # A scene the bot is writing alone, every character, in a direct message.
+    scene_auto: bool = False
     # Characters the bot must not play in the current scene, because a person
     # has claimed them. Emptied when a new scene starts. See rp.cast.decide.
     reserved: list = field(default_factory=list)
@@ -296,6 +301,13 @@ class DocsStore:
         (self.root / "state" / "voices.json").write_text(json.dumps(trimmed), encoding="utf-8")
 
     # --- output file ------------------------------------------------------
+    def append_feedback(self, details: str, text: str) -> None:
+        """Record what a person said about the writing when a scene was concluded."""
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        (self.root / "output").mkdir(exist_ok=True)
+        with open(self.root / "output" / "rp_feedback.md", "a", encoding="utf-8") as fh:
+            fh.write(f"## {stamp} | {details}\n\n{text}\n\n")
+
     def append_output(self, character: str, text: str, details: str) -> None:
         """Record one reply. Only the bot's own writing goes in this file."""
         stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

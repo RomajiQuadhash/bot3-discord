@@ -246,7 +246,9 @@ def decide(
     also keeps an exchange going when the bot spoke within the last
     `sticky_messages` messages; "always" replies to everything.
     """
-    people = list(dict.fromkeys(m.author for m in history if not m.is_bot))
+    # An opening told by the narrator is nobody's line: it is not a person in
+    # the scene, and what it says characters do is not someone playing them.
+    people = list(dict.fromkeys(m.author for m in history if not m.is_bot and m.author != NARRATOR))
 
     also = also or {}
 
@@ -283,7 +285,7 @@ def decide(
     voiced = {sheet_name(m.author) for m in history if m.is_bot}
     written: dict[str, str] = {}
     for message in history:
-        if message.is_bot:
+        if message.is_bot or message.author == NARRATOR:
             continue
         for _, name in named(names, message.text):
             if name in voiced or name == pinned or name in written:

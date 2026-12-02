@@ -74,6 +74,7 @@ src/
     discuss.py            /discuss
     correct.py            /correct
     reveal.py             /reveal
+    conclude.py           /conclude; the work is Roleplay.conclude
     help.py               /help
     status.py             /status
     version.py            /version and /add-version
@@ -130,6 +131,7 @@ of it is ever committed.
 | `species/<name>.md` | One sheet per species: a kind of creature or people, never played. Title only where nothing is known but the name | `DocsStore.set_species`, `Collator`, you |
 | `channel-rules.toml` | Conventions for particular channels | You; template from `rp/rules.py` |
 | `output/rp_output.md` | Every reply the bot wrote, with timing | `DocsStore.append_output` |
+| `output/rp_feedback.md` | What people said of the writing when they concluded a scene, with the model and settings | `DocsStore.append_feedback` |
 | `logs/bot.log` | The log: counts, timings, errors, never message text | `Bot._log_to_file` |
 | `progress.html`, `state/progress.json` | Progress of a long read | `rp/progress.py` |
 | `tidy-report.md` | Every note the bot itself moved or removed | `Collator._report` |

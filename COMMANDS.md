@@ -182,6 +182,9 @@ Every answer is private: only you see it, until you choose to share it (see
 | `/discuss <question>` | Answers a question about the world or a character from the bot's notes, in plain prose. Not roleplay. Expect to wait up to a minute. |
 | `/reveal` | Posts the last private answer the bot gave you in the channel, for everyone. On the server only. |
 | `/rp start [opening]` | Starts a new scene in this channel (see "Roleplaying with it" above). Where replies have been turned off, only a moderator can start one. |
+| `/rp propose <setup>` | Starts a new scene from a setup: say who is there, where, what is going on and who you will play, and the bot writes the opening post. The setup stays in force as a direction for the whole scene. |
+| `/conclude [feedback]` | Ends the scene here: nothing said before it is carried into the next one. Say what you thought of the writing (style, pace, voice, length) and it is kept for the owner. With no feedback given, a box opens for it; send the box empty to just end the scene, or close it to leave the scene as it is. |
+| A circling-arrows reaction (🔄 or 🔃) on the bot's latest reply | The bot writes that reply again, in place of what it said. Only its latest reply: an earlier one has been answered. On the server the reaction is taken off again when it is done; in a direct message, take it off and put it back to ask again. |
 | `/rp world [name]` | In a direct message, sets the world the private scene is in. On the server a scene's world is its channel group, and this command says so. |
 | `/rp reserve <character>` | Keeps a character for the players: the bot does not play them for the rest of the scene. Announced in the channel. |
 | `/rp release [character]` | Lets the bot play that character again. With no name, every character kept for the players here. |
@@ -333,6 +336,15 @@ Things to know when using them:
 | `/guide` | Posts the bot's digest of its notes now, if a channel has been set for it. |
 
 ## Commands for the owner
+
+**`/rp autoplay <messages> [starter]`**, in a direct message only, is for
+testing how a model writes. Give a starter and a number, and the bot writes
+that many posts of the scene alone, every character, taking turns between
+them. When it stops it offers **Continue** (as many again) and **Conclude
+with feedback**. Send a message of your own at any time to stop it and step
+into the scene. Without a starter it carries on the scene already there.
+`autoplay` in `[rp]` opens it to everyone who may message the bot, or turns
+it off; `autoplay_max_messages` caps one run.
 
 | Command | What it does |
 |---|---|

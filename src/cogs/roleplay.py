@@ -11,7 +11,8 @@ import contextlib
 import logging
 import re
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from types import SimpleNamespace
 
 import discord
 from discord import Interaction, app_commands
@@ -20,7 +21,7 @@ from discord.ext import commands
 import access
 import sharing
 from rp import content, ooc
-from rp.cast import NARRATOR, decide, mention_position, names_kind, same_character, same_name
+from rp.cast import NARRATOR, Casting, decide, mention_position, names_kind, same_character, same_name
 from rp.docs import ChannelSettings, DocsStore, alias_key, is_person
 from rp.length import ORDER, plan_length, trim_to_sentence
 from rp.prompt import (
@@ -83,6 +84,72 @@ DM_REFUSAL = (
 # What the output file holds in place of a reply written in a direct message.
 DM_NOT_RECORDED = "(a reply in a direct message; its text is not recorded)"
 _NAME_HEADER = re.compile(r"\A\*\*(.{1,60}?)\*\*\n")
+# A reaction with either of these on the bot's latest reply asks for another try at it.
+AGAIN = ("\N{ANTICLOCKWISE DOWNWARDS AND UPWARDS OPEN CIRCLE ARROWS}", "\N{CLOCKWISE DOWNWARDS AND UPWARDS OPEN CIRCLE ARROWS}")
+OPENING_NOTE = (
+    "## This turn\nThe message below is not part of the story. It is a player's setup for a new scene, said "
+    "out of character. Write the opening post of that scene: where and when it is, who is there and what is "
+    "happening. Stop at a moment that invites the player's character to act. Do not write what the player's "
+    "own character says, does or thinks, and do not answer or mention the setup itself."
+)
+AUTO_NOTE = (
+    "## This scene\nNo person is writing in this scene. You write every character in it, one post at a time, "
+    "and each post moves the scene forward: something is said, done, found out or changed. Do not repeat what "
+    "an earlier post already said."
+)
+MAX_FEEDBACK = 1500
+
+
+@dataclass
+class Draft:
+    """A reply as written, before it is posted."""
+
+    speaker: str
+    text: str
+    result: object
+    casting: Casting
+    plan: object
+
+
+class FeedbackForm(discord.ui.Modal):
+    """A box for what a person thought of the writing, as a scene is concluded."""
+
+    def __init__(self, cog: "Roleplay") -> None:
+        super().__init__(title="Conclude this scene")
+        self.cog = cog
+        self.feedback = discord.ui.TextInput(
+            label="How was the writing?",
+            style=discord.TextStyle.paragraph,
+            placeholder="Style, pace, voice, length, what worked and what did not. Leave empty to just end the scene.",
+            max_length=MAX_FEEDBACK,
+            required=False,
+        )
+        self.add_item(self.feedback)
+
+    async def on_submit(self, i: Interaction) -> None:
+        await self.cog.conclude(i, self.feedback.value or "")
+
+
+class AutoplayView(discord.ui.View):
+    """What to do when the posts asked for have been written: more of them, or an end."""
+
+    def __init__(self, cog: "Roleplay", channel, count: int) -> None:
+        super().__init__(timeout=6 * 3600)
+        self.cog, self.channel, self.count = cog, channel, count
+        more = discord.ui.Button(label=f"Continue: {count} more", style=discord.ButtonStyle.primary)
+        more.callback = self._more
+        self.add_item(more)
+        end = discord.ui.Button(label="Conclude with feedback", style=discord.ButtonStyle.secondary)
+        end.callback = self._end
+        self.add_item(end)
+
+    async def _more(self, i: Interaction) -> None:
+        await i.response.edit_message(view=None)
+        self.cog._start_autoplay(self.channel, self.count)
+
+    async def _end(self, i: Interaction) -> None:
+        # Closing the box without sending it leaves the scene as it is.
+        await i.response.send_modal(FeedbackForm(self.cog))
 
 
 class Roleplay(commands.GroupCog, name="rp"):
@@ -101,6 +168,10 @@ class Roleplay(commands.GroupCog, name="rp"):
         self._dm_checked: dict[int, tuple[bool, float]] = {}
         self._dm_refused: set[int] = set()
         self._dm_greeted: set[int] = set()
+        # Direct messages where the bot is writing a scene alone, and channels
+        # where a reply is being written again.
+        self._auto: dict[int, asyncio.Task] = {}
+        self._again_busy: set[int] = set()
 
     # --- deciding whether to look closer -------------------------------------
     def _in_scope(self, channel: discord.abc.Messageable) -> bool:
@@ -388,8 +459,8 @@ class Roleplay(commands.GroupCog, name="rp"):
         if ooc.after(message.content or "", self.cfg.rp.scene_break) is None:
             return
         settings = self.docs.channel(message.channel.id)
-        if settings.reserved:
-            settings.reserved = []
+        if settings.reserved or settings.scene_setup:
+            settings.reserved, settings.scene_setup = [], ""
             self.docs.save_channel(message.channel.id, settings)
 
     # --- starting a scene ---------------------------------------------------------
@@ -407,7 +478,9 @@ class Roleplay(commands.GroupCog, name="rp"):
         settings.scene_after, settings.scene_opening, settings.scene_by = after, opening, by
         settings.scene_open = not opening
         settings.reserved = []  # claims on characters last for one scene
+        settings.scene_setup, settings.scene_auto = "", False
         self.docs.save_channel(channel.id, settings)
+        self._stop_autoplay(channel.id)
         self._since_bot.pop(channel.id, None)
         if opening:
             # An opening is addressed to the bot by its nature.
@@ -436,7 +509,7 @@ class Roleplay(commands.GroupCog, name="rp"):
         if settings.mode == "ooc":
             # The scene ends here. Claims made during the pause are for the
             # scene that follows it, so the list is emptied now, not on return.
-            settings.reserved = []
+            settings.reserved, settings.scene_setup = [], ""
         self.docs.save_channel(channel.id, settings)
         if isinstance(channel, discord.DMChannel):
             line = MODE_LINES[settings.mode].format(marker=self.cfg.rp.rp_toggle)
@@ -486,9 +559,11 @@ class Roleplay(commands.GroupCog, name="rp"):
                 prefix = self.cfg.dm.command_prefix
                 await channel.send(DM_INTRO + (f" `{prefix}help` lists a few commands." if prefix else ""))
         settings = self.docs.channel(channel.id)
-        if settings.scene_open:
+        # A person who writes in a scene the bot was writing alone has joined it.
+        self._stop_autoplay(channel.id)
+        if settings.scene_open or settings.scene_auto:
             # This is the first line of a scene started without an opening.
-            settings.scene_open = False
+            settings.scene_open = settings.scene_auto = False
             self.docs.save_channel(channel.id, settings)
         waiting = self._waiting.pop(channel.id, None)
         if waiting and not waiting.done():
@@ -560,8 +635,12 @@ class Roleplay(commands.GroupCog, name="rp"):
         voice = self.docs.voice_of(msg.id) or (header.group(1) if header else "") or NARRATOR
         return voice, text
 
-    async def _scene_history(self, channel: discord.abc.Messageable) -> tuple[list[SceneMessage], bool, list[str]]:
+    async def _scene_history(
+        self, channel: discord.abc.Messageable, before: int = 0
+    ) -> tuple[list[SceneMessage], bool, list[str]]:
         """The scene as the model should see it, whether the latest message is out of character, and directions.
+
+        With `before`, the scene as it stood just before that message.
 
         Directions are out-of-character lines about the bot, from this scene
         or from the pause just before it: "bot, keep her quiet and wary".
@@ -593,7 +672,11 @@ class Roleplay(commands.GroupCog, name="rp"):
             if line and (private or self.bot.user in getattr(msg, "mentions", []) or ooc.mentions_bot(line, bot_names)):
                 directions.append(f"{msg.author.display_name}: {line[:DIRECTION_CHARS]}")
 
-        async for msg in channel.history(limit=rp.history_messages):
+        reading = (
+            channel.history(limit=rp.history_messages, before=discord.Object(id=before))
+            if before else channel.history(limit=rp.history_messages)
+        )
+        async for msg in reading:
             if settings.scene_after and msg.id <= settings.scene_after:
                 from_the_start = not before_scene
                 break
@@ -662,26 +745,62 @@ class Roleplay(commands.GroupCog, name="rp"):
         return history, bool(latest_ooc), directions
 
     # --- generating ----------------------------------------------------------
-    async def _reply(self, channel: discord.abc.Messageable) -> None:
+    async def _reply(self, channel: discord.abc.Messageable) -> bool:
+        """Answer the scene as it stands. False if there was nothing to say."""
+        history, out_of_character, directions = await self._scene_history(channel)
+        mentioned, replied_to = self._trigger.pop(channel.id, (False, ""))
+        if out_of_character:
+            # The latest message is not part of the roleplay, so there is
+            # nothing to answer, however the earlier scene stands.
+            self.logger.info("Staying quiet: out of character")
+            return False
+        draft = await self._write(channel, history, directions, mentioned, replied_to)
+        if draft is None:
+            return False
+        await self._post(channel, draft)
+        return True
+
+    @staticmethod
+    def _alone(casting: Casting, history: list[SceneMessage]) -> Casting:
+        """The casting for a scene the bot writes alone: nobody is a player, and the speakers take turns."""
+        voices = [m.author for m in history if m.is_bot]
+        lead = casting.lead
+        if voices:
+            # Whoever of the cast spoke longest ago, and not the one who spoke last.
+            others = [name for name in casting.cast if not same_name(name, voices[-1])]
+            lead = min(
+                others, key=lambda name: max((n for n, voice in enumerate(voices) if same_name(voice, name)), default=-1)
+            ) if others else ""
+        cast = [lead, *(name for name in casting.cast if name != lead)] if lead else list(casting.cast)
+        return replace(casting, lead=lead, cast=cast, players=[], written={}, reason="written alone")
+
+    async def _write(
+        self, channel, history: list[SceneMessage], directions: list[str], mentioned: bool, replied_to: str,
+        opening: bool = False,
+    ) -> Draft | None:
+        """Write the next post of a scene, without posting it. None when there is nothing to say.
+
+        `opening`: the one message in `history` is a player's setup, and the
+        post to write is the opening of the scene it describes.
+        """
         settings = self._settings_for(channel)
         private = isinstance(channel, discord.DMChannel)
         rp = self.cfg.rp
+        alone = private and settings.scene_auto and not opening
+        if settings.scene_setup and not opening:
+            directions = [
+                f"The setup this scene was begun from, given by {settings.scene_by or 'a player'}: {settings.scene_setup}",
+                *directions,
+            ]
         async with contextlib.AsyncExitStack() as held:
-            history, out_of_character, directions = await self._scene_history(channel)
-            mentioned, replied_to = self._trigger.pop(channel.id, (False, ""))
-            if out_of_character:
-                # The latest message is not part of the roleplay, so there is
-                # nothing to answer, however the earlier scene stands.
-                self.logger.info("Staying quiet: out of character")
-                return
             # Names the owner merged into a sheet still reach that character.
             also = self.docs.other_names()
             casting = decide(
                 history,
                 self._playable(),
-                respond=settings.respond,
+                respond="always" if opening else settings.respond,
                 pinned=settings.character,
-                mentioned=mentioned,
+                mentioned=mentioned or opening,
                 replied_to=replied_to,
                 sticky_messages=rp.sticky_messages,
                 max_cast=rp.max_cast,
@@ -694,7 +813,18 @@ class Roleplay(commands.GroupCog, name="rp"):
             self._since_bot[channel.id] = len(history) - 1 - bot_turns[-1] if bot_turns else 99
             if not casting.reply:
                 self.logger.info(f"Staying quiet: {casting.reason}")
-                return
+                return None
+            if alone:
+                casting = self._alone(casting, history)
+            if opening and casting.written:
+                # A setup says what characters are doing without playing them:
+                # "Wren finds a stranger at the door" does not make Wren the
+                # person's. Only a character they claimed is theirs.
+                back = [name for name in casting.written if not any(same_name(name, kept) for kept in settings.reserved)]
+                casting = replace(
+                    casting, cast=list(dict.fromkeys([*casting.cast, *back]))[: rp.max_cast],
+                    players=[name for name in casting.players if name not in back], written={},
+                )
 
             # Only now is the model needed. Announce the reply first, so that
             # background note-taking gives up the model, then wait for it.
@@ -747,19 +877,23 @@ class Roleplay(commands.GroupCog, name="rp"):
                     ][:2]
                 },
             )
+            if opening or alone:
+                system += "\n\n" + (OPENING_NOTE if opening else AUTO_NOTE)
             partner_texts = [m.text for m in history if not m.is_bot]
+            # An opening sets a scene: "auto" would match it to the length of the setup.
+            length = "medium" if opening and settings.length == "auto" else settings.length
             # Plan once to see the prompt, ask how much can be written in the
             # time left after reading it, then plan again within that budget.
             ctx_size = self.cfg.llama.ctx_size
             draft = build_messages(
-                system, history, plan_length(settings.length, partner_texts), casting.lead, ctx_size
+                system, history, plan_length(length, partner_texts), casting.lead, ctx_size
             )
             budget = self.bot.llm.pace.budget_tokens(draft, self.cfg.llm.max_seconds)
             if budget is not None:
                 # When reading a fresh prompt eats the whole budget, a late
                 # reply of usable size beats a late fragment.
                 budget = max(budget, rp.min_reply_tokens)
-            plan = plan_length(settings.length, partner_texts, budget)
+            plan = plan_length(length, partner_texts, budget)
             messages = build_messages(system, history, plan, casting.lead, ctx_size)
             sampling = self.cfg.sampling
             stops = stop_sequences(casting.players, casting.cast, casting.lead)
@@ -785,7 +919,7 @@ class Roleplay(commands.GroupCog, name="rp"):
             text = trim_to_sentence(text)
         if not text:
             self.logger.warning("Model returned an empty reply")
-            return
+            return None
         text = one_turn(text)
         if any(same_name(speaker, name) for name in casting.players) or is_person(
             speaker, self.docs.people(), getattr(rp, "shared_names", [])
@@ -793,18 +927,25 @@ class Roleplay(commands.GroupCog, name="rp"):
             # Told not to, and it did anyway. Saying nothing is better than
             # speaking for a person, or for a character a player has claimed.
             self.logger.warning("Dropped a reply written as a player or a player's character")
-            return
+            return None
+        return Draft(speaker, text, result, casting, plan)
 
-        header = f"**{speaker}**\n" if rp.name_tag else ""
+    def _chunks(self, speaker: str, text: str) -> list[str]:
+        """A reply as the messages it is posted in: Discord takes only so much in one."""
+        header = f"**{speaker}**\n" if self.cfg.rp.name_tag else ""
         room = DISCORD_LIMIT - len(header)
-        for start in range(0, len(text), room):
-            sent = await channel.send(
-                header + text[start : start + room],
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
-            self.docs.record_voice(sent.id, speaker)
-        self._since_bot[channel.id] = 0
+        return [header + text[start : start + room] for start in range(0, len(text), room)]
 
+    async def _post(self, channel, draft: Draft) -> None:
+        for chunk in self._chunks(draft.speaker, draft.text):
+            sent = await channel.send(chunk, allowed_mentions=discord.AllowedMentions.none())
+            self.docs.record_voice(sent.id, draft.speaker)
+        self._since_bot[channel.id] = 0
+        self._record(draft, isinstance(channel, discord.DMChannel))
+
+    def _record(self, draft: Draft, private: bool, note: str = "") -> None:
+        """Keep a reply in the output file, with how it was made."""
+        speaker, text, result, casting, plan = draft.speaker, draft.text, draft.result, draft.casting, draft.plan
         if result.seconds > self.cfg.llm.max_seconds:
             self.logger.warning(
                 f"Reply took {result.seconds:.0f}s, over the {self.cfg.llm.max_seconds}s budget"
@@ -818,7 +959,183 @@ class Roleplay(commands.GroupCog, name="rp"):
             DM_NOT_RECORDED if private else text,
             f"{result.model} | cast: {casting.reason} | {plan.mode} | {result.seconds:.1f}s | "
             f"{speed} | {result.prompt_tokens}+{result.completion_tokens} tok"
-            + (" | direct message" if private else ""),
+            + (" | direct message" if private else "") + note,
+        )
+
+    # --- another try at a reply ---------------------------------------------------
+    @commands.Cog.listener()
+    async def on_raw_reaction_add(self, payload) -> None:
+        """A reaction with one of the two circling arrows on the bot's latest reply writes it again."""
+        if payload.user_id == self.bot.user.id or str(payload.emoji) not in AGAIN:
+            return
+        if not getattr(self.cfg.rp, "regenerate", True):
+            return
+        try:
+            if payload.guild_id is None:
+                if not await self._dm_partner_ok(SimpleNamespace(id=payload.user_id)):
+                    return
+            elif payload.guild_id != self.bot.guild_id or getattr(payload.member, "bot", False):
+                return
+            channel = self.bot.get_channel(payload.channel_id) or await self.bot.fetch_channel(payload.channel_id)
+            if payload.guild_id is not None and not self._in_scope(channel):
+                return
+            await self._again(channel, payload.message_id, payload.user_id, payload.emoji)
+        except discord.HTTPException as exc:
+            self.logger.warning(f"Could not write a reply again: {exc}")
+        except Exception:
+            self.logger.exception("Failed to write a reply again")
+
+    async def _latest_reply(self, channel) -> list:
+        """The messages of the bot's latest reply, oldest first; empty if a person has spoken since.
+
+        A long reply is posted as several messages. One that fills a message
+        and is followed by another in the same voice is part of the same reply.
+        """
+        tail = []
+        async for msg in channel.history(limit=15):
+            if msg.author.id != self.bot.user.id:
+                break
+            if not (msg.content or "").startswith("-# "):  # a notice is not a reply
+                tail.append(msg)
+        if not tail:
+            return []
+        reply, voice = [tail[0]], self._voice_and_text(tail[0])[0]
+        for older in tail[1:]:
+            if len(older.content) < DISCORD_LIMIT - 5 or self._voice_and_text(older)[0] != voice:
+                break
+            reply.append(older)
+        return reply[::-1]
+
+    async def _again(self, channel, message_id: int, user_id: int = 0, emoji=None) -> bool:
+        """Write the bot's latest reply again, in place of what it said. False if that message is not it.
+
+        Only the latest reply can be written again: an earlier one has been
+        answered, and the scene has moved on from it.
+        """
+        if channel.id in self._again_busy or channel.id in self._auto:
+            return False
+        reply = await self._latest_reply(channel)
+        marked = next((msg for msg in reply if msg.id == message_id), None)
+        if marked is None:
+            return False
+        self._again_busy.add(channel.id)
+        try:
+            voice = self._voice_and_text(reply[0])[0]
+            history, _, directions = await self._scene_history(channel, before=reply[0].id)
+            # The same character answers, as far as the scene allows.
+            draft = await self._write(channel, history, directions, True, "" if voice == NARRATOR else voice)
+            if draft is None:
+                return False
+            chunks = self._chunks(draft.speaker, draft.text)
+            await reply[0].edit(content=chunks[0], allowed_mentions=discord.AllowedMentions.none())
+            self.docs.record_voice(reply[0].id, draft.speaker)
+            for extra in reply[1:]:
+                with contextlib.suppress(discord.HTTPException):
+                    await extra.delete()
+            for chunk in chunks[1:]:
+                sent = await channel.send(chunk, allowed_mentions=discord.AllowedMentions.none())
+                self.docs.record_voice(sent.id, draft.speaker)
+            self._record(draft, isinstance(channel, discord.DMChannel), " | another try")
+            # Taken off again so that the same reaction asks again. Not possible in a direct message.
+            with contextlib.suppress(discord.HTTPException, AttributeError):
+                await marked.remove_reaction(emoji, discord.Object(id=user_id))
+            return True
+        finally:
+            self._again_busy.discard(channel.id)
+
+    # --- a scene the bot opens ---------------------------------------------------
+    async def _open_scene(self, channel, by: str, setup: str) -> None:
+        """Write and post the opening of the scene a setup describes."""
+        try:
+            draft = await self._write(channel, [SceneMessage(by, setup, False)], [], True, "", opening=True)
+            if draft is None:
+                await channel.send("-# I could not write an opening for that. `/rp start` begins a scene with your own.")
+                return
+            await self._post(channel, draft)
+        except Exception:
+            self.logger.exception("Failed to write the opening of a scene")
+
+    # --- ending a scene ----------------------------------------------------------
+    def _end_scene(self, channel, after: int) -> None:
+        """Nothing said up to this message belongs to whatever comes next."""
+        self._stop_autoplay(channel.id)
+        waiting = self._waiting.pop(channel.id, None)
+        if waiting and not waiting.done():
+            waiting.cancel()
+        settings = self.docs.channel(channel.id)
+        settings.scene_after, settings.scene_opening, settings.scene_by = after, "", ""
+        settings.scene_open = settings.scene_auto = False
+        settings.scene_setup, settings.reserved = "", []
+        self.docs.save_channel(channel.id, settings)
+        self._since_bot.pop(channel.id, None)
+        self._trigger.pop(channel.id, None)
+
+    async def conclude(self, i: Interaction, feedback: str) -> None:
+        """End the scene here, and keep what the person said of the writing for the owner."""
+        private = access.in_dm(i)
+        channel = await self._dm_channel(i) if private else i.channel
+        if not private and not self._in_scope(channel):
+            await i.response.send_message("-# This channel is not set up for roleplay.", ephemeral=True)
+            return
+        feedback = feedback.strip()[:MAX_FEEDBACK]
+        settings = self.docs.channel(channel.id)
+        history = (await self._scene_history(channel))[0]
+        mine = [m for m in history if m.is_bot]
+        notice = f"-# Scene concluded by {i.user.display_name}." + (
+            " Your feedback is kept for the owner." if feedback else ""
+        ) + " What was said before this is no longer part of the scene."
+        await i.response.send_message(notice, allowed_mentions=discord.AllowedMentions.none())
+        sent = await i.original_response()
+        if feedback:
+            self.docs.append_feedback(
+                " | ".join(filter(None, [
+                    str(getattr(self.bot.llm, "model", "") or getattr(self.bot.llm, "name", "")),
+                    f"style: {self._style(settings)}", f"length: {settings.length}",
+                    f"{len(mine)} posts of mine, {len(history) - len(mine)} from people",
+                    "voices: " + ", ".join(dict.fromkeys(m.author for m in mine)) if mine else "",
+                    "written alone" if settings.scene_auto else "",
+                    "direct message" if private else "",
+                    f"from {i.user.id}",
+                ])),
+                feedback,
+            )
+        self._end_scene(channel, getattr(sent, "id", 0) or settings.scene_after)
+
+    # --- a scene the bot writes alone --------------------------------------------
+    def _stop_autoplay(self, channel_id: int) -> None:
+        running = self._auto.pop(channel_id, None)
+        if running and not running.done() and running is not asyncio.current_task():
+            running.cancel()
+
+    def _start_autoplay(self, channel, count: int) -> None:
+        self._stop_autoplay(channel.id)
+        settings = self.docs.channel(channel.id)
+        if not settings.scene_auto:
+            settings.scene_auto = True
+            self.docs.save_channel(channel.id, settings)
+        self._auto[channel.id] = asyncio.create_task(self._autoplay(channel, count))
+
+    async def _autoplay(self, channel, count: int) -> None:
+        """Write `count` posts of the scene one after another, then ask what next."""
+        done = failed = 0
+        try:
+            while done < count and failed < 2:
+                self._trigger[channel.id] = (True, "")
+                if await self._reply(channel):
+                    done, failed = done + 1, 0
+                else:
+                    failed += 1
+        except asyncio.CancelledError:
+            raise  # a person stepped in, or the scene was ended
+        except Exception:
+            self.logger.exception("Autoplay stopped on an error")
+        if self._auto.get(channel.id) is asyncio.current_task():
+            self._auto.pop(channel.id, None)
+        short = "" if done == count else " I could not write the rest; the log has the reason."
+        await channel.send(
+            f"-# Autoplay: wrote {done} of {count} posts.{short} Continue, conclude with feedback, or send a "
+            "message of your own to step into the scene. A circling-arrows reaction on the last post writes it again.",
+            view=AutoplayView(self, channel, count),
         )
 
     # --- commands ------------------------------------------------------------
@@ -965,6 +1282,94 @@ class Roleplay(commands.GroupCog, name="rp"):
         sent = await i.original_response()
         channel = await self._dm_channel(i) if private else i.channel
         self._begin_scene(channel, i.user.display_name, opening, sent.id)
+
+    @app_commands.command(name="propose", description="Start a new scene from a setup: I write the opening post.")
+    @app_commands.describe(setup="Who, where and what is going on, and who you will play. I write the opening from it.")
+    async def propose(self, i: Interaction, setup: str) -> None:
+        private = access.in_dm(i)
+        if not private and not self._in_scope(i.channel):
+            await i.response.send_message("-# This channel is not set up for roleplay.", ephemeral=True)
+            return
+        setup = " ".join(setup.split())[:MAX_OPENING]
+        if not setup:
+            await i.response.send_message("-# Say what the scene is: who, where, and what is going on.", ephemeral=True)
+            return
+        settings = self.docs.channel(i.channel_id)
+        if not private and settings.respond == "off":
+            if not self._may_configure(i):
+                await i.response.send_message(
+                    "-# Replies are turned off in this channel. A moderator can turn them on with `/rp respond`, "
+                    "or start the scene.", ephemeral=True)
+                return
+            settings.respond = "conversational"
+        # Small print, so that neither line is read as part of the scene.
+        await i.response.send_message(
+            f"-# New scene, proposed by {i.user.display_name}. I am writing the opening.\n-# Setup: {setup}"[:2000],
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        sent = await i.original_response()
+        channel = await self._dm_channel(i) if private else i.channel
+        self._stop_autoplay(channel.id)
+        waiting = self._waiting.pop(channel.id, None)
+        if waiting and not waiting.done():
+            waiting.cancel()
+        settings.mode = "rp"
+        settings.scene_after, settings.scene_opening, settings.scene_by = getattr(sent, "id", 0), "", i.user.display_name
+        settings.scene_open = settings.scene_auto = False
+        settings.scene_setup, settings.reserved = setup, []
+        self.docs.save_channel(channel.id, settings)
+        self._since_bot.pop(channel.id, None)
+        # "I'll play Rook" in a setup keeps Rook for the person, as it would said out of character.
+        claims = ooc.directives(setup, self._playable(), self.docs.other_names(), addressed=True, bot_names=self._bot_names())
+        for kind, name in claims.changes[:4]:
+            if kind == ooc.RESERVE and name:
+                self._reserve(channel.id, name, "`/rp release`")
+        self._waiting[channel.id] = asyncio.create_task(self._open_scene(channel, i.user.display_name, setup))
+
+    @app_commands.command(name="autoplay", description="In a direct message: I write a scene alone, a set number of posts at a time. For testing.")
+    @app_commands.describe(
+        messages="How many posts I write before stopping to ask what next.",
+        starter="How the scene opens. Leave empty to carry on the scene already here.",
+    )
+    async def autoplay(self, i: Interaction, messages: app_commands.Range[int, 1, 50], starter: str = "") -> None:
+        if not access.in_dm(i):
+            await i.response.send_message("-# Autoplay is for a direct message with me, not for the server.", ephemeral=True)
+            return
+        who = getattr(self.cfg.rp, "autoplay", "owner")
+        if who not in ("owner", "everyone") or (who == "owner" and i.user.id != self.bot.dev_id):
+            await i.response.send_message("-# Autoplay keeps the model busy for a long while, so it is the owner's to use.", ephemeral=True)
+            return
+        most = int(getattr(self.cfg.rp, "autoplay_max_messages", 20))
+        count = max(1, min(int(messages), most))
+        channel = await self._dm_channel(i)
+        starter = " ".join(starter.split())[:MAX_OPENING]
+        capped = f" (the most at a time is {most})" if count < messages else ""
+        if not starter:
+            if not (await self._scene_history(channel))[0]:
+                await i.response.send_message("-# There is no scene here to carry on. Give a starter.", ephemeral=True)
+                return
+            await i.response.send_message(f"-# Autoplay: carrying the scene on for {count} posts{capped}.")
+            self._start_autoplay(channel, count)
+            return
+        await i.response.send_message(
+            (f"-# Autoplay: a new scene, {count} posts{capped}. I write every character. Send a message to step "
+             f"in, or `/conclude` to end it.\n{starter}")[:2000],
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        sent = await i.original_response()
+        self._stop_autoplay(channel.id)
+        waiting = self._waiting.pop(channel.id, None)
+        if waiting and not waiting.done():
+            waiting.cancel()
+        settings = self.docs.channel(channel.id)
+        settings.mode = "rp"
+        # The starter belongs to nobody in the scene: it is told, not played.
+        settings.scene_after, settings.scene_opening, settings.scene_by = getattr(sent, "id", 0), starter, NARRATOR
+        settings.scene_open, settings.scene_auto = False, True
+        settings.scene_setup, settings.reserved = "", []
+        self.docs.save_channel(channel.id, settings)
+        self._since_bot.pop(channel.id, None)
+        self._start_autoplay(channel, count)
 
     @app_commands.command(name="content", description="Lift or re-enable the restriction on restricted notes in this channel.")
     @app_commands.choices(mode=CONTENT_CHOICES)

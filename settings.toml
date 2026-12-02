@@ -154,6 +154,17 @@ loose_world_chars = 1500
 # out-of-character lines that mention the bot are passed to the model as
 # directions for the scene.
 read_ooc = true
+# A reaction with either circling-arrows emoji on the bot's latest reply in a
+# scene has it written again, in place of what it said. Only the latest reply:
+# an earlier one has been answered. false turns this off.
+regenerate = true
+# /rp autoplay, in a direct message: the bot writes a scene alone, every
+# character, a set number of posts at a time. It is for testing how a model
+# writes, and it keeps the model busy for a long while. Who may use it:
+# "owner", "everyone" (anyone who may message the bot), or "off".
+autoplay = "owner"
+# The most posts one /rp autoplay, or one press of Continue, will write.
+autoplay_max_messages = 20
 # A name that belongs to a person on the server is never played, and roleplay
 # adds no notes under it, even if a sheet exists. List here any name that is
 # both a person's and a character the bot may play.

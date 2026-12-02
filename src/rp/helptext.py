@@ -23,15 +23,17 @@ class Row:
 
 
 ROWS = (
-    Row(("/rp start",), "begins a new scene; give it an opening and the bot answers it.", dm=True),
+    Row(("/rp start", "/rp propose", "/conclude"), "start a scene with your opening, or a setup the bot opens; "
+        "end one with feedback.", dm=True),
+    Row(("/rp autoplay",), "the bot writes a scene alone, a set number of posts at a time.", OWNER, dm=True, dm_only=True),
     Row(("/rp reserve", "/rp release"),
         'keep a character for the players for the scene, or give them back. Saying "the bot should not play X" '
         "out of character does the same.", dm=True),
     Row(("/rp status", "/rp characters"), "show the setup here, and who the bot has notes on.", dm=True),
     Row(("/rp world",), "sets the world a scene is in.", dm=True, dm_only=True),
     Row(("/discuss",), "answers a question about the world or a character from its notes, out of character."),
-    Row(("/version", "/help"), "show the bot's version and what changed in it, and this list.", dm=True),
-    Row(("/reveal",), "posts your last private answer in the channel, as **Show everyone** under an answer does."),
+    Row(("/version", "/help"), "show the bot's version and what changed, and this list.", dm=True),
+    Row(("/reveal",), "posts your last private answer in the channel."),
     Row(("/rp length", "/rp style", "/rp pin", "/rp unpin"),
         "how long replies are, how closely it keeps to its notes, and whether it speaks as one character.",
         MODERATOR, dm=True),

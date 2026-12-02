@@ -28,9 +28,10 @@ class _Typing:
 class _Log:
     """What both kinds of channel share: messages kept in a list, newest last."""
 
-    def history(self, limit=30):
+    def history(self, limit=30, before=None):
         async def newest_first():
-            for message in list(reversed(self.log))[:limit]:
+            log = [message for message in self.log if before is None or message.id < before.id]
+            for message in list(reversed(log))[:limit]:
                 yield message
 
         return newest_first()
@@ -39,7 +40,19 @@ class _Log:
         message = SimpleNamespace(
             id=1000 + len(self.log), author=SimpleNamespace(id=BOT_ID, bot=True, display_name="Bot"),
             content=text, clean_content=text, webhook_id=None, mentions=[], reference=None, attachments=[],
+            view=kw.get("view"), unreacted=[],
         )
+
+        async def edit(content=None, **options):
+            message.content = message.clean_content = content
+
+        async def delete():
+            self.log.remove(message)
+
+        async def remove_reaction(emoji, who):
+            message.unreacted.append((str(emoji), who.id))
+
+        message.edit, message.delete, message.remove_reaction = edit, delete, remove_reaction
         self.log.append(message)
         self.sent.append(text)
         return message
@@ -123,6 +136,7 @@ def make_roleplay(docs, **options):
     cog.logger = SimpleNamespace(info=lambda *a: None, warning=lambda *a: None, exception=lambda *a: (_ for _ in ()).throw(AssertionError(a)))
     cog._waiting, cog._since_bot, cog._trigger = {}, {}, {}
     cog._dm_checked, cog._dm_refused, cog._dm_greeted = {}, set(), set()
+    cog._auto, cog._again_busy = {}, set()
     docs.voice_of = lambda message_id: ""
     return cog, bot.llm
 

@@ -368,6 +368,40 @@ guess off. Description channels are read in full, whatever they contain.
 
 Notes taken before this was added are not revisited.
 
+## Testing how it writes
+
+The note checks say whether the notes are right. These are for the other
+half: whether the writing is any good.
+
+- **`/rp propose <setup>`** has the bot open a scene. Say who is there,
+  where, what is going on and who you will play; it writes the first post.
+  The setup stays in force as a direction for the whole scene. "I will play
+  Rook" in the setup keeps Rook for you, as `/rp reserve` would.
+- **Another try.** React to the bot's latest reply with 🔄 or 🔃 and it
+  writes that reply again, in place of what it said. Only the latest reply
+  can be redone. On the server the reaction is taken off when it is done, so
+  the same click asks again; in a direct message Discord does not let the
+  bot remove it, so take it off and put it back. `regenerate = false` in
+  `[rp]` turns this off.
+- **`/conclude [feedback]`** ends the scene and keeps what you said of the
+  writing. Leave the feedback out and a box opens for it. Each piece of
+  feedback is added to `output/rp_feedback.md` in the docs folder, headed
+  with the model, the play style, the length setting and how many posts the
+  scene had, so feedback on two models can be set side by side. The scene's
+  own text is not copied there. Anyone in a scene can conclude it, as
+  anyone can start one.
+- **`/rp autoplay <messages> [starter]`**, in a direct message, has the bot
+  write a scene alone: every character, taking turns, for as many posts as
+  you say. Then it stops and offers **Continue** and **Conclude with
+  feedback**. Send a message of your own at any time and it stops and you
+  are in the scene. With no starter it carries on the scene already there.
+  It is yours alone unless `autoplay = "everyone"` in `[rp]`, because it
+  keeps the model busy: at the local model's speed, ten posts is a quarter
+  of an hour or more. `autoplay_max_messages` caps one run.
+
+Replies in a direct message are not written to `output/rp_output.md`,
+autoplay included: only that a reply was made, and its timings.
+
 ## A model of its own for the notes
 
 Writing replies and taking notes are different jobs. A model tuned for
