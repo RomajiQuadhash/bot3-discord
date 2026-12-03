@@ -34,7 +34,7 @@ from types import SimpleNamespace
 BENCH_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BENCH_DIR.parent / "src"))
 
-from rp.cast import decide, same_character  # noqa: E402
+from rp.cast import decide, mention_position, same_character  # noqa: E402
 from rp.length import plan_length, trim_to_sentence  # noqa: E402
 from rp.prompt import (  # noqa: E402
     SceneMessage,
@@ -43,12 +43,13 @@ from rp.prompt import (  # noqa: E402
     split_speaker,
     stop_sequences,
 )
+from rp.stream import CAST_IN_STREAM, Entry, note_for, place  # noqa: E402
 from services.llama_server import LlamaServer, LlamaServerConfig, LlamaServerError  # noqa: E402
 from services.llm import GenParams, LlamaCppBackend  # noqa: E402
 from settings import load_settings  # noqa: E402
 
 
-async def run_model(model: dict, exe: Path, data: dict, settings, out) -> list[dict]:
+async def run_model(model: dict, exe: Path, data: dict, settings, out, layouts=("prefix",)) -> list[dict]:
     name = model["name"]
     ctx_size = model.get("ctx_size", settings.llama.ctx_size)
     cfg = LlamaServerConfig(
@@ -91,71 +92,85 @@ async def run_model(model: dict, exe: Path, data: dict, settings, out) -> list[d
 
         known = list(data["characters"])
         for sc in data["scenarios"]:
-            history = [SceneMessage(a, t, a in known) for a, t in sc["history"]]
-            partner_texts = [m.text for m in history if not m.is_bot]
-            # Cast the scene exactly as the bot would: no one is told who to play.
-            casting = decide(
-                history,
-                known,
-                respond="always",
-                sticky_messages=settings.rp.sticky_messages,
-                max_cast=settings.rp.max_cast,
-            )
-            limits = (settings.rp.sheet_chars, settings.rp.other_sheet_chars)
-            cast = {
-                name: data["characters"][name][: limits[0] if i == 0 else limits[1]]
-                for i, name in enumerate(casting.cast)
-            }
-            system = build_system_prompt(cast, casting.players, data["premise"])
-            draft = build_messages(
-                system, history, plan_length(sc["length"], partner_texts), casting.lead, ctx_size
-            )
-            budget = backend.pace.budget_tokens(draft, settings.llm.max_seconds)
-            if budget is not None:
-                budget = max(budget, settings.rp.min_reply_tokens)
-            plan = plan_length(sc["length"], partner_texts, budget)
-            messages = build_messages(system, history, plan, casting.lead, ctx_size)
-            result = await backend.chat(
-                messages,
-                GenParams(
-                    max_tokens=plan.max_tokens,
-                    temperature=sampling.temperature,
-                    top_p=sampling.top_p,
-                    min_p=sampling.min_p,
-                    repeat_penalty=sampling.repeat_penalty,
-                    stop=stop_sequences(casting.players, casting.cast, casting.lead),
-                    seed=1234,
-                ),
-            )
-            speaker, text = split_speaker(result.text, casting.cast, casting.lead)
-            expected = sc["expect_speaker"]
-            if result.truncated:
-                text = trim_to_sentence(text)
-            words = len(text.split())
-            rows.append(
-                {
-                    "model": name,
-                    "scenario": sc["id"],
-                    "seconds": result.seconds,
-                    "tps": result.tokens_per_second or 0.0,
-                    "words": words,
-                    "target": plan.target_words,
-                    "truncated": result.truncated,
-                    "right_speaker": same_character(speaker, expected),
+            for layout in layouts:
+                history = [SceneMessage(a, t, a in known, n + 1) for n, (a, t) in enumerate(sc["history"])]
+                partner_texts = [m.text for m in history if not m.is_bot]
+                # Cast the scene exactly as the bot would: no one is told who to play.
+                casting = decide(
+                    history,
+                    known,
+                    respond="always",
+                    sticky_messages=settings.rp.sticky_messages,
+                    max_cast=settings.rp.max_cast,
+                )
+                limits = (settings.rp.sheet_chars, settings.rp.other_sheet_chars)
+                cast = {
+                    name: data["characters"][name][: limits[0] if i == 0 else limits[1]]
+                    for i, name in enumerate(casting.cast)
                 }
-            )
-            out.write(
-                f"\n## {name} / {sc['id']}\n\n"
-                f"- Tests: {sc['tests']}\n"
-                f"- Speaker: expected {expected}, cast step said "
-                f"`{casting.lead or 'model chooses'}` ({casting.reason}), reply came as **{speaker}**\n"
-                f"- Length: asked `{sc['length']}`, planned `{plan.mode}` (~{plan.target_words} words), "
-                f"got {words} words{' (hit token cap, trimmed)' if result.truncated else ''}\n"
-                f"- Time: {result.seconds:.1f}s total, {result.prompt_tokens} prompt tokens, "
-                f"{result.completion_tokens} generated at {result.tokens_per_second or 0:.1f} tok/s\n\n"
-                f"{text}\n"
-            )
-            out.flush()
+                system = build_system_prompt(cast, casting.players, data["premise"])
+                scene, voices, label = history, None, name
+                if layout == "stream":
+                    # As the bot would have built the scene up: each character's notes
+                    # in front of the first message they speak in or are named in.
+                    def joined(who: str) -> int:
+                        return next(
+                            (m.id for m in history if m.author == who or mention_position(who, m.text) >= 0), history[-1].id
+                        )
+
+                    limit = settings.rp.stream_sheet_chars
+                    entries = [Entry(n, joined(n), note_for(n, data["characters"][n][:limit])) for n in casting.cast]
+                    system = build_system_prompt({}, casting.players, data["premise"], cast_note=CAST_IN_STREAM)
+                    scene, voices, label = place(history, entries), casting.cast, f"{name} [notes in the scene]"
+                draft = build_messages(
+                    system, scene, plan_length(sc["length"], partner_texts), casting.lead, ctx_size, voices
+                )
+                budget = backend.pace.budget_tokens(draft, settings.llm.max_seconds)
+                if budget is not None:
+                    budget = max(budget, settings.rp.min_reply_tokens)
+                plan = plan_length(sc["length"], partner_texts, budget)
+                messages = build_messages(system, scene, plan, casting.lead, ctx_size, voices)
+                result = await backend.chat(
+                    messages,
+                    GenParams(
+                        max_tokens=plan.max_tokens,
+                        temperature=sampling.temperature,
+                        top_p=sampling.top_p,
+                        min_p=sampling.min_p,
+                        repeat_penalty=sampling.repeat_penalty,
+                        stop=stop_sequences(casting.players, casting.cast, casting.lead),
+                        seed=1234,
+                    ),
+                )
+                speaker, text = split_speaker(result.text, casting.cast, casting.lead)
+                expected = sc["expect_speaker"]
+                if result.truncated:
+                    text = trim_to_sentence(text)
+                words = len(text.split())
+                rows.append(
+                    {
+                        "model": label,
+                        "scenario": sc["id"],
+                        "seconds": result.seconds,
+                        "tps": result.tokens_per_second or 0.0,
+                        "words": words,
+                        "target": plan.target_words,
+                        "truncated": result.truncated,
+                        "right_speaker": same_character(speaker, expected),
+                    }
+                )
+                out.write(
+                    f"\n## {label} / {sc['id']}\n\n"
+                    f"- Tests: {sc['tests']}\n"
+                    f"- Speaker: expected {expected}, cast step said "
+                    f"`{casting.lead or 'model chooses'}` ({casting.reason}), reply came as **{speaker}**\n"
+                    f"- Length: asked `{sc['length']}`, planned `{plan.mode}` (~{plan.target_words} words), "
+                    f"got {words} words{' (hit token cap, trimmed)' if result.truncated else ''}\n"
+                    f"- Time: {result.seconds:.1f}s total, {result.prompt_tokens} prompt tokens, "
+                    f"{result.completion_tokens} generated at {result.tokens_per_second or 0:.1f} tok/s\n\n"
+                    f"{text}\n"
+                )
+                out.flush()
     finally:
         await backend.aclose()
         await server.stop()
@@ -184,6 +199,10 @@ async def main() -> None:
     parser.add_argument("--scenarios", default=str(BENCH_DIR / "scenarios.json"))
     parser.add_argument("--out", default="")
     parser.add_argument("--only", nargs="*", help="run only the candidates with these names")
+    parser.add_argument(
+        "--sheets", choices=("prefix", "stream", "both"), default="prefix",
+        help="where the characters' notes go: the system prompt (the default), the scene itself, or each scene both ways",
+    )
     args = parser.parse_args()
 
     settings = load_settings()
@@ -200,7 +219,8 @@ async def main() -> None:
         out.write(f"Benchmark run {datetime.now():%Y-%m-%d %H:%M}. Time budget {settings.llm.max_seconds}s per reply.\n")
         for model in models:
             print(f"running {model['name']} ...", flush=True)
-            rows += await run_model(model, Path(candidates["exe"]), data, settings, out)
+            layouts = ("prefix", "stream") if args.sheets == "both" else (args.sheets,)
+            rows += await run_model(model, Path(candidates["exe"]), data, settings, out, layouts)
             out.flush()
         if rows:
             write_summary(rows, settings.llm.max_seconds, out)
