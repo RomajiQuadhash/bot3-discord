@@ -410,9 +410,12 @@ half: whether the writing is any good.
   describes several characters, say who with `player`. The count is of
   posts on both sides. Then it stops and offers **Continue** and **Conclude
   with feedback**. Send a message of your own at any time and it stops and
-  you have the player's side. Leave the starter out and a box opens for
-  it, which takes several lines; where a scene is already there, sending
-  the box empty carries it on. The bot's own posts are written by the same code as any
+  you have the player's side. With `setup` in place of a starter you only
+  describe the scene, and the bot writes the opening too, as `/rp propose`
+  does: that tests the whole of it with nothing written by you. Given both,
+  the starter opens the scene and the setup stays as a direction. Leave
+  both out and a box opens for them, which takes several lines; where a
+  scene is already there, sending the box empty carries it on. The bot's own posts are written by the same code as any
   reply, so what you see is what a real scene would get; the player's posts
   are the model's guess at a partner.
   It is yours alone unless `autoplay = "everyone"` in `[rp]`, because it

@@ -345,7 +345,7 @@ the count is exact; for a version recorded before that was kept, it counts
 from the start of that day and says so. "Pushed" is what the bot's own
 checkout last knew of GitHub: it does not go and ask.
 
-**`/rp autoplay <messages> [starter] [player]`**, in a direct message only,
+**`/rp autoplay <messages> [starter] [player] [setup]`**, in a direct message only,
 is for testing how a model writes. The bot writes both sides of a scene: its
 own, as it would in any scene, and a player's. The starter is the player's
 first post, so a starter written from one character's point of view is not
@@ -354,9 +354,12 @@ post after that is the player's character again. If the starter does not
 make plain who the player is, name them with `player`. It writes the number
 of posts you gave, counting both sides, then offers **Continue** (as many
 again) and **Conclude with feedback**. Send a message of your own at any
-time to stop it and take the player's side yourself. Leave the starter out
-and a box opens for it, with room for several lines; where a scene is
-already there, send the box empty to carry that scene on.
+time to stop it and take the player's side yourself. With `setup` in place
+of a starter you describe the scene (who, where, what is going on, who the
+player is) and the bot writes the opening itself, as `/rp propose` does,
+before the two sides take turns. Leave both out and a box opens for them,
+with room for several lines; where a scene is already there, send the box
+empty to carry that scene on.
 `autoplay` in `[rp]` opens it to everyone who may message the bot, or turns
 it off; `autoplay_max_messages` caps one run.
 

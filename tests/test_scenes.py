@@ -354,7 +354,7 @@ def test_a_person_who_writes_in_an_autoplay_scene_takes_the_players_side(docs, n
         await rpc.Roleplay.autoplay.callback(cog, asked, messages=2)
         form = asked.modal
         assert asked.text is None and form.title == "Autoplay: 2 posts" and not form.starter.required
-        assert form.starter.placeholder == "Leave empty to carry on the scene already here."
+        assert form.starter.placeholder == "Leave both empty to carry on the scene already here."
         again = Interaction(dm, user=OWNER, name="Pat")
         await form.on_submit(again)
         await cog._auto[5]
@@ -370,8 +370,9 @@ def test_autoplay_with_no_starter_opens_a_box_for_one(docs, notes_on_file):
         asked = Interaction(dm, user=OWNER, name="Pat")
         await rpc.Roleplay.autoplay.callback(cog, asked, messages=2, player="rook")
         form = asked.modal
-        # Nothing is here to carry on, so a starter is needed: the box will not be sent without one.
-        assert asked.text is None and form.starter.required and form.player.default == "rook"
+        assert asked.text is None and form.player.default == "rook"
+        assert [field.label for field in form.children] == [
+            "The player's opening post", "Or a setup, and I write the opening", "The player's character (optional)"]
         assert model.prompts == [] and cog._auto == {}, "closing the box starts nothing"
 
         form.starter._value = "Wren trims the lamp.\n\nRook waits at the door, hat in hand."
@@ -388,7 +389,50 @@ def test_autoplay_with_no_starter_opens_a_box_for_one(docs, notes_on_file):
         empty.starter._value = "   "
         nothing = Interaction(DM(8), user=OWNER, name="Pat")
         await empty.on_submit(nothing)
-        assert nothing.private and nothing.text == "-# There is no scene here to carry on. Give a starter."
+        assert nothing.private and nothing.text == "-# There is no scene here to carry on. Give a starter or a setup."
+    run(go())
+
+
+def test_autoplay_from_a_setup_has_the_bot_write_the_opening_and_then_both_sides(docs, notes_on_file):
+    async def go():
+        cog, _ = make_roleplay(docs)
+        model = cog.bot.llm = InTurn()
+        dm = DM(5)
+        i = Interaction(dm, user=OWNER, name="Pat")
+        await rpc.Roleplay.autoplay.callback(
+            cog, i, messages=3, setup="Night at the lighthouse.  Wren hears a knock at the door.\nI will play Rook.")
+        await cog._auto[5]
+        assert dm.sent[0] == (
+            "-# Autoplay: a new scene from a setup, 3 posts. I write the opening, then both sides in turn: a player's, "
+            "and my own. Send a message to step in, or `/conclude` to end it.\n"
+            "-# Setup: Night at the lighthouse. Wren hears a knock at the door. I will play Rook.")
+        settings = docs.channel(5)
+        assert settings.scene_auto and settings.reserved == ["Rook"] and settings.scene_setup.startswith("Night at the lighthouse.")
+
+        # The opening is the bot's own, as /rp propose writes one; then the player's side answers; then the bot again.
+        posts = dm.log[1:4]
+        assert [post.content.split("\n")[0] for post in posts] == ["**Wren**", "**Rook**", "**Wren**"]
+        assert [docs.was_played(post.id) for post in posts] == [False, True, False]
+        opening, theirs, mine = (prompt[0]["content"] for prompt in model.prompts)
+        assert "Write the opening post of that scene" in opening and "writing the other side" not in opening
+        assert "as the player's character, Rook" in theirs and "never for Wren" in theirs
+        assert "The setup this scene was begun from, given by Pat: Night at the lighthouse." in theirs
+        assert "writing the other side" not in mine and "The setup this scene was begun from" in mine
+        assert dm.sent[4].startswith("-# Autoplay: wrote 3 of 3 posts.")
+
+        # From the box, and with a starter as well: the starter opens the scene and the setup stays as a direction.
+        dm2 = DM(6)
+        form = rpc.AutoplayForm(cog, 2, "", "", False)
+        form.starter._value = "Rook knocks at the lighthouse door and calls for Wren."
+        form.setup._value = "A storm is coming, and Wren is in a hurry."
+        form.player._value = ""
+        sent = Interaction(dm2, user=OWNER, name="Pat")
+        await form.on_submit(sent)
+        await cog._auto[6]
+        assert "starting from this post of theirs." in dm2.sent[0] and "\n-# Setup: A storm is coming" in dm2.sent[0]
+        assert dm2.sent[0].endswith("\nRook knocks at the lighthouse door and calls for Wren.")
+        assert [post.content.split("\n")[0] for post in dm2.log[1:3]] == ["**Wren**", "**Rook**"]
+        assert "given by Pat: A storm is coming, and Wren is in a hurry." in model.system
     run(go())
 
 

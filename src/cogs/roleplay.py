@@ -140,11 +140,18 @@ class AutoplayForm(discord.ui.Modal):
         self.starter = discord.ui.TextInput(
             label="The player's opening post",
             style=discord.TextStyle.paragraph,
-            placeholder=("Leave empty to carry on the scene already here." if scene_here
+            placeholder=("Leave both empty to carry on the scene already here." if scene_here
                          else "Written as the player would write it. My side answers it."),
             max_length=MAX_OPENING,
-            # With no scene to carry on, there is nothing for me to answer without one.
-            required=not scene_here,
+            # Either this or a setup will do, and a box cannot say "one of these two".
+            required=False,
+        )
+        self.setup = discord.ui.TextInput(
+            label="Or a setup, and I write the opening",
+            style=discord.TextStyle.paragraph,
+            placeholder="Who is there, where, what is going on, and who the player is.",
+            max_length=MAX_OPENING,
+            required=False,
         )
         self.player = discord.ui.TextInput(
             label="The player's character (optional)",
@@ -154,11 +161,13 @@ class AutoplayForm(discord.ui.Modal):
             required=False,
         )
         self.add_item(self.starter)
+        self.add_item(self.setup)
         self.add_item(self.player)
 
     async def on_submit(self, i: Interaction) -> None:
         channel = await self.cog._dm_channel(i)
-        await self.cog._begin_autoplay(i, channel, self.count, self.capped, self.starter.value or "", self.player.value or "")
+        await self.cog._begin_autoplay(
+            i, channel, self.count, self.capped, self.starter.value or "", self.player.value or "", self.setup.value or "")
 
 
 class AutoplayButton(discord.ui.DynamicItem[discord.ui.Button], template=r"autoplay\|(?P<what>more|end)\|(?P<count>\d+)"):
@@ -873,7 +882,7 @@ class Roleplay(commands.GroupCog, name="rp"):
             # Sync the cheap counter with what the scene actually shows.
             bot_turns = [n for n, m in enumerate(history) if m.is_bot]
             self._since_bot[channel.id] = len(history) - 1 - bot_turns[-1] if bot_turns else 99
-            if not casting.reply:
+            if not casting.reply and not as_player:
                 self.logger.info(f"Staying quiet: {casting.reason}")
                 return None
             if as_player:
@@ -1261,18 +1270,30 @@ class Roleplay(commands.GroupCog, name="rp"):
         if running and not running.done() and running is not asyncio.current_task():
             running.cancel()
 
-    def _start_autoplay(self, channel, count: int) -> None:
+    def _start_autoplay(self, channel, count: int, open_from: tuple[str, str] | None = None) -> None:
         self._stop_autoplay(channel.id)
         settings = self.docs.channel(channel.id)
         if not settings.scene_auto:
             settings.scene_auto = True
             self.docs.save_channel(channel.id, settings)
-        self._auto[channel.id] = asyncio.create_task(self._autoplay(channel, count))
+        self._auto[channel.id] = asyncio.create_task(self._autoplay(channel, count, open_from))
 
-    async def _autoplay(self, channel, count: int) -> None:
-        """Write `count` posts of the scene one after another, its own side and the player's in turn, then ask what next."""
+    async def _autoplay(self, channel, count: int, open_from: tuple[str, str] | None = None) -> None:
+        """Write `count` posts of the scene one after another, its own side and the player's in turn, then ask what next.
+
+        `open_from` is (who gave it, a setup): the first post is then the
+        opening the bot writes from that setup, as /rp propose would, and
+        the player's side answers it.
+        """
         done = failed = 0
         try:
+            if open_from:
+                draft = await self._write(channel, [SceneMessage(open_from[0], open_from[1], False)], [], True, "", opening=True)
+                if draft is None:
+                    failed = 2  # with no opening there is no scene to go on with
+                else:
+                    await self._post(channel, draft)
+                    done = 1
             while done < count and failed < 2:
                 self._trigger[channel.id] = (True, "")
                 if await self._reply(channel):
@@ -1483,12 +1504,14 @@ class Roleplay(commands.GroupCog, name="rp"):
     @app_commands.command(name="autoplay", description="In a direct message: I write both sides of a scene, a set number of posts at a time. For testing.")
     @app_commands.describe(
         messages="How many posts I write, counting both sides, before stopping to ask what next.",
-        starter="The player's opening post. Leave empty and a box opens for it.",
-        player="The character the player's side writes, if the starter does not make it plain.",
+        starter="The player's opening post. Leave this and setup empty and a box opens for them.",
+        player="The character the player's side writes, if the starter or setup does not make it plain.",
+        setup="In place of a starter: who, where and what is going on. I write the opening post from it.",
     )
     @app_commands.autocomplete(player=_character_autocomplete)
     async def autoplay(
-        self, i: Interaction, messages: app_commands.Range[int, 1, 50], starter: str = "", player: str = ""
+        self, i: Interaction, messages: app_commands.Range[int, 1, 50], starter: str = "", player: str = "",
+        setup: str = "",
     ) -> None:
         if not access.in_dm(i):
             await i.response.send_message("-# Autoplay is for a direct message with me, not for the server.", ephemeral=True)
@@ -1500,32 +1523,46 @@ class Roleplay(commands.GroupCog, name="rp"):
         count = max(1, min(int(messages), most))
         channel = await self._dm_channel(i)
         capped = f" (the most at a time is {most})" if count < messages else ""
-        if not starter.strip():
+        if not starter.strip() and not setup.strip():
             # A starter is what my side answers, and it can run to several lines: a box takes it.
             # Where a scene is already here, the box may be sent empty to carry that on.
             scene_here = bool((await self._scene_history(channel))[0])
             await i.response.send_modal(AutoplayForm(self, count, capped, player, scene_here))
             return
         # A command option is one line.
-        await self._begin_autoplay(i, channel, count, capped, " ".join(starter.split()), player)
+        await self._begin_autoplay(i, channel, count, capped, " ".join(starter.split()), player, setup)
 
-    async def _begin_autoplay(self, i: Interaction, channel, count: int, capped: str, starter: str, player: str) -> None:
-        """Start autoplay from a starter, or with none carry on the scene already here."""
+    async def _begin_autoplay(
+        self, i: Interaction, channel, count: int, capped: str, starter: str, player: str, setup: str = ""
+    ) -> None:
+        """Start autoplay from a starter or from a setup, or with neither carry on the scene already here.
+
+        A starter is the player's opening post, and the bot's side answers
+        it. A setup describes the scene, and the bot writes the opening
+        itself before the two sides take turns. Given both, the starter
+        opens the scene and the setup stays in force as a direction.
+        """
         starter = starter.strip()[:MAX_OPENING]
-        if not starter:
+        setup = " ".join(setup.split())[:MAX_OPENING]
+        if not starter and not setup:
             if not (await self._scene_history(channel))[0]:
-                await i.response.send_message("-# There is no scene here to carry on. Give a starter.", ephemeral=True)
+                await i.response.send_message(
+                    "-# There is no scene here to carry on. Give a starter or a setup.", ephemeral=True)
                 return
             await i.response.send_message(f"-# Autoplay: carrying the scene on for {count} posts{capped}.")
             self._start_autoplay(channel, count)
             return
         theirs = (self._known_character(player) or " ".join(player.split())[:80]) if player.strip() else ""
-        await i.response.send_message(
-            (f"-# Autoplay: a new scene, {count} posts{capped}. I write both sides: my own, and a player's"
-             + (f" as **{theirs}**" if theirs else "") + ", starting from this post of theirs. Send a message "
-             f"to step in, or `/conclude` to end it.\n{starter}")[:2000],
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
+        as_whom = f" as **{theirs}**" if theirs else ""
+        ending = "Send a message to step in, or `/conclude` to end it."
+        if starter:
+            notice = (f"-# Autoplay: a new scene, {count} posts{capped}. I write both sides: my own, and a player's"
+                      f"{as_whom}, starting from this post of theirs. {ending}"
+                      + (f"\n-# Setup: {setup}" if setup else "") + f"\n{starter}")
+        else:
+            notice = (f"-# Autoplay: a new scene from a setup, {count} posts{capped}. I write the opening, then both "
+                      f"sides in turn: a player's{as_whom}, and my own. {ending}\n-# Setup: {setup}")
+        await i.response.send_message(notice[:2000], allowed_mentions=discord.AllowedMentions.none())
         sent = await i.original_response()
         self._stop_autoplay(channel.id)
         waiting = self._waiting.pop(channel.id, None)
@@ -1537,10 +1574,16 @@ class Roleplay(commands.GroupCog, name="rp"):
         # view of is theirs, so my own side answers as someone else.
         settings.scene_after, settings.scene_opening, settings.scene_by = getattr(sent, "id", 0), starter, i.user.display_name
         settings.scene_open, settings.scene_auto = False, True
-        settings.scene_setup, settings.reserved = "", [theirs] if theirs else []
+        settings.scene_setup, settings.reserved = setup, [theirs] if theirs else []
         self.docs.save_channel(channel.id, settings)
         self._since_bot.pop(channel.id, None)
-        self._start_autoplay(channel, count)
+        if setup:
+            # "The player is Rook" or "I will play Rook" in a setup keeps Rook for the player's side.
+            claims = ooc.directives(setup, self._playable(), self.docs.other_names(), addressed=True, bot_names=self._bot_names())
+            for kind, name in claims.changes[:4]:
+                if kind == ooc.RESERVE and name:
+                    self._reserve(channel.id, name, "`/rp release`")
+        self._start_autoplay(channel, count, None if starter else (i.user.display_name, setup))
 
     @app_commands.command(name="content", description="Lift or re-enable the restriction on restricted notes in this channel.")
     @app_commands.choices(mode=CONTENT_CHOICES)
