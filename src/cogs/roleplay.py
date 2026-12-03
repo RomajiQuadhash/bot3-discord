@@ -23,7 +23,7 @@ import sharing
 from rp import content, ooc
 from rp.cast import NARRATOR, Casting, decide, mention_position, names_kind, same_character, same_name
 from rp.docs import ChannelSettings, DocsStore, alias_key, is_person
-from rp.length import ORDER, plan_length, trim_to_sentence
+from rp.length import AUTO, MODES, SHORTER, plan_length, trim_to_sentence
 from rp.prompt import (
     FREEFORM,
     LOOSE,
@@ -43,7 +43,7 @@ from rp.stream import (
 from services.llm import GenParams
 from settings import resolve_path
 
-LENGTH_CHOICES = [app_commands.Choice(name=m, value=m) for m in ["auto", *ORDER]]
+LENGTH_CHOICES = [app_commands.Choice(name=m, value=m) for m in MODES]
 RESPOND_CHOICES = [
     app_commands.Choice(name="conversational: when addressed, and to keep a chat going", value="conversational"),
     app_commands.Choice(name="addressed: only when mentioned, replied to or named", value="addressed"),
@@ -437,8 +437,8 @@ class Roleplay(commands.GroupCog, name="rp"):
             self.docs.save_channel(channel.id, settings)
             return f"Play style set to **{self._style(settings)}**."
         if name == "length":
-            if arg.lower() not in ("auto", *ORDER):
-                return f"Choose one of: auto, {', '.join(ORDER)}."
+            if arg.lower() not in MODES:
+                return f"Choose one of: {', '.join(MODES)}."
             settings.length = arg.lower()
             self.docs.save_channel(channel.id, settings)
             return f"Reply length set to **{settings.length}**."
@@ -998,7 +998,9 @@ class Roleplay(commands.GroupCog, name="rp"):
                 )
             partner_texts = [m.text for m in history if not m.is_bot]
             # An opening sets a scene: "auto" would match it to the length of the setup.
-            length = "medium" if opening and settings.length == "auto" else settings.length
+            length = settings.length
+            if opening and length in (AUTO, SHORTER):
+                length = "medium" if length == AUTO else "short"
             # Plan once to see the prompt, ask how much can be written in the
             # time left after reading it, then plan again within that budget.
             ctx_size = self.cfg.llama.ctx_size

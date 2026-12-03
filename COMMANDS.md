@@ -112,7 +112,7 @@ privately by sending it a direct message.
   | `/rp unpin` | `!unpin` | Lets it choose the speaker from the scene again. |
   | `/rp reserve <character>` | `!reserve <character>` | Keeps that character for you: the bot does not play them in this scene. |
   | `/rp release [character]` | `!release [character]` | Gives one back, or all of them with no name. |
-  | `/rp length` | `!length <auto, brief, short, medium, long>` | How long its replies are. |
+  | `/rp length` | `!length <auto, auto-shorter, brief, short, medium, long>` | How long its replies are. |
   | `/rp style` | `!style <strict, loose, freeform, default>` | How closely it keeps to its notes in this private scene. |
   | `/rp status` | `!status` | Shows the setup of this private scene. |
   | `/rp characters`, `/version` | | As on the server. |
@@ -234,7 +234,7 @@ Each of these applies to the channel it is run in.
 |---|---|
 | `/rp respond <mode>` | When it replies. `conversational` (the usual setting): when mentioned, replied to or one of its characters is named, and to keep an exchange going. `addressed`: only when mentioned, replied to or named, every time. `always`: to every message. `off`: never. |
 | `/rp style <style>` | How closely it keeps to its notes in this channel: `strict`, `loose` or `freeform` (see "Roleplaying with it" above), or `default` to follow the server's setting. |
-| `/rp length <length>` | How long its replies are. `auto` matches the scene; `brief`, `short`, `medium` and `long` fix it. |
+| `/rp length <length>` | How long its replies are. `auto` matches the scene; `auto-shorter` follows the scene too and aims a little under the message it answers, without fixing a length; `brief`, `short`, `medium` and `long` fix it. |
 | `/rp pin <character>` | Makes it speak as that one character here, whatever the scene suggests. |
 | `/rp unpin` | Goes back to choosing the speaker from the scene. |
 | `/rp content <lift, enforce, default>` | Restricted notes in this channel or thread. `lift`: they may be used here, whatever kind of channel it is. `enforce`: they are never used here, even in a place that would normally allow them. `default`: follow the server's setting again. Works in any channel, including ones the bot does not roleplay in, because `/discuss` follows it too. |
