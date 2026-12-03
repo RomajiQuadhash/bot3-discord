@@ -361,8 +361,12 @@ def decide(
     scene_text = " ".join(m.text for m in history if not m.is_bot)
     earlier_voices = [sheet_name(history[i].author) for i in reversed(bot_turns)]
     in_scene = [n for _, n in named(available, scene_text)]
+    # A character the bot's own posts brought in is in the scene as well,
+    # though no player has named them yet. They come last: the players' words
+    # say more about who matters here than the bot's do.
+    brought_in = [n for _, n in named(available, " ".join(m.text for m in history if m.is_bot))]
     cast: list[str] = []
-    for name in [lead, *(n for _, n in addressed), *earlier_voices, *in_scene]:
+    for name in [lead, *(n for _, n in addressed), *earlier_voices, *in_scene, *brought_in]:
         if name and name != NARRATOR and free(name) and not any(same_name(name, c) for c in cast):
             cast.append(name)
     return Casting(True, lead, cast[:max_cast], players, reason, written)

@@ -208,3 +208,18 @@ def test_reserving_reaches_a_characters_other_names_but_not_a_longer_named_versi
     assert not decide(scene(("Dana", "Keeper, are you in?", False)), NAMES, also=also, reserved=["Wren"]).reply
     names = ["Ada", "Robo-Ada"]
     assert decide(scene(("Dana", "Robo-Ada, report.", False)), names, reserved=["Ada"]).lead == "Robo-Ada"
+
+
+def test_a_character_the_bots_own_post_brought_in_joins_the_cast():
+    history = scene(("Dana", "Wren, who is at the door?", False),
+                    ("Wren", "Wren opens it. Moss stands outside, soaked through.", True),
+                    ("Dana", "I step back to let them in.", False))
+    casting = decide(history, ["Wren", "Moss", "Tarn"])
+    assert casting.lead == "Wren" and casting.cast == ["Wren", "Moss"], "Moss has notes to be played from; Tarn is not here"
+    # What the players named comes first when there is not room for everyone.
+    crowded = scene(("Dana", "Wren, have you seen Tarn?", False), ("Wren", "Not since Moss left.", True), ("Dana", "Hm.", False))
+    assert decide(crowded, ["Wren", "Moss", "Tarn"], max_cast=2).cast == ["Wren", "Tarn"]
+    # A character a person is writing stays theirs, whatever the bot's post said of them.
+    theirs = scene(("Dana", "Moss walks up to the lighthouse. \"Wren?\"", False), ("Wren", "Wren waves Moss in.", True),
+                   ("Dana", "Moss shakes off the rain.", False))
+    assert "Moss" not in decide(theirs, ["Wren", "Moss"]).cast
