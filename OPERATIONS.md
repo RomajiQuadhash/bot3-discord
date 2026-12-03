@@ -391,6 +391,52 @@ guess off. Description channels are read in full, whatever they contain.
 
 Notes taken before this was added are not revisited.
 
+## Where the characters' notes go in the prompt
+
+There are two layouts, chosen with `sheets` under `[rp]`.
+
+`"prefix"`, the default, puts the sheets of everyone in the scene in the
+system prompt: the speaker's at `sheet_chars`, the others at
+`other_sheet_chars`. A model server keeps what it has already read and only
+reads what is new, but only while everything before the new part is
+unchanged. Each time the speaker changes or someone joins, the sheets
+change, and the whole scene is read again.
+
+`"stream"` is on trial. The system prompt names no character. A character's
+notes are placed in the scene, once, in front of the message at which they
+came in, and stay there exactly as they were, even if a note is taken on
+them meanwhile. The last line of each turn says who is the bot's to voice.
+A reply then only adds to what the model has read.
+
+- Every character gets the same room, so nothing depends on guessing who
+  will speak.
+- The notes placed are a summary of the sheet, at most
+  `stream_summary_words` words, made by the model once and kept in
+  `state/sheet-summaries.json` until the sheet changes. A summary that names
+  anything the sheet does not is thrown away, and the sheet is cut to
+  `stream_sheet_chars` instead. A sheet already that short is given whole.
+- A fast model (`stream_summary_inline_tps`) makes a missing summary on the
+  spot. A slow one gives the cut sheet for this scene and makes the summary
+  after the reply, for next time; a reply that comes due in that half
+  minute waits for it.
+- Old messages are let go `stream_block` at a time, not one per reply, so
+  the scene starts at the same message for several replies running.
+- What was placed in each channel's scene is in `state/scene-streams.json`.
+
+What still makes the model read everything again: a block of old messages
+being let go, a change to the directions or the players, and every post of
+an autoplay scene, where the two sides are written from different prompts.
+
+To try it, set it in `settings.local.toml` and restart:
+
+```toml
+[rp]
+sheets = "stream"
+```
+
+The bench plays each made-up scene both ways with
+`python bench/run_bench.py --sheets both`.
+
 ## Testing how it writes
 
 The note checks say whether the notes are right. These are for the other

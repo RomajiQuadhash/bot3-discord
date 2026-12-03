@@ -142,6 +142,33 @@ other_sheet_chars = 1200
 # this many characters of notes on each. 0 for max_species leaves them out.
 max_species = 2
 species_chars = 600
+# Where the model is given the characters' notes.
+#   "prefix"  in the system prompt, before the scene: the speaker's sheet at
+#             sheet_chars, the others at other_sheet_chars. Who is in the
+#             scene and who speaks change from reply to reply, and each
+#             change makes the model read the whole scene again.
+#   "stream"  in the scene itself, once, in front of the message at which the
+#             character came in. A reply then only adds to what the model has
+#             read: quicker on a local model, cheaper on a hosted one. Every
+#             character gets the same room, so there is no guessing who needs
+#             the larger sheet. On trial: see OPERATIONS.md.
+sheets = "prefix"
+# With "stream": the notes placed in the scene are a summary of the sheet (of
+# its first sheet_chars), at most this many words, made by the model once and
+# kept until the sheet changes. 0 for no summaries. A sheet that is not
+# longer than stream_sheet_chars is given as it is, and so is one whose
+# summary is not ready or could not be trusted, cut to that length.
+stream_summary_words = 130
+stream_sheet_chars = 1200
+# A model that writes at least this fast (tokens a second) makes a missing
+# summary on the spot. A slower one gives the cut sheet for this scene and
+# makes the summary after the reply, for next time.
+stream_summary_inline_tps = 25
+# Old messages are let go this many at a time, when the scene has grown that
+# far past history_messages, and not one per reply.
+stream_block = 10
+# The most characters whose notes are kept in one scene.
+stream_max_sheets = 8
 # How closely the bot keeps to its notes, where a channel has not chosen for
 # itself with /rp style:
 #   "strict"    the notes are treated as true, and the speaker gets a full sheet;

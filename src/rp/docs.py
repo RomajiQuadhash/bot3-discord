@@ -301,6 +301,19 @@ class DocsStore:
         trimmed = dict(list(voices.items())[-keep:])
         (self.root / "state" / "voices.json").write_text(json.dumps(trimmed), encoding="utf-8")
 
+    # --- character notes placed in a scene (rp.stream) ----------------------
+    def scene_stream(self, channel_id: int) -> dict:
+        path = self.root / "state" / "scene-streams.json"
+        kept = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        return kept.get(str(channel_id), {})
+
+    def save_scene_stream(self, channel_id: int, stream: dict, keep: int = 200) -> None:
+        path = self.root / "state" / "scene-streams.json"
+        kept = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        kept.pop(str(channel_id), None)
+        kept[str(channel_id)] = stream  # the newest last, so the oldest are the ones let go
+        path.write_text(json.dumps(dict(list(kept.items())[-keep:]), ensure_ascii=False), encoding="utf-8")
+
     # --- posts the bot wrote as the player, in a scene it writes both sides of ----
     def _played(self) -> list[int]:
         path = self.root / "state" / "played.json"

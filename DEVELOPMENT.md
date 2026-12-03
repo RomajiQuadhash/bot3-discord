@@ -82,6 +82,7 @@ src/
   rp/                     the logic, with no Discord in it; this is what gets tested
     cast.py               who speaks: name matching and the casting decision
     prompt.py             building the prompt, and reading the speaker off a reply
+    stream.py             the other prompt layout: notes placed in the scene, kept short by summaries
     length.py             choosing a reply length that fits the time budget
     helptext.py           the one table of commands that /help is built from
     gitlog.py             what the code's own history says: the commit checked out, and the commits since another

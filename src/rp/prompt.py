@@ -63,6 +63,9 @@ class SceneMessage:
     author: str  # for the bot's own messages, the character it was voicing
     text: str
     is_bot: bool = False
+    id: int = 0  # the Discord message it came from; 0 for a line that is not one
+    # Notes for the model, placed in the scene: given as they are, with no name in front.
+    note: bool = False
 
 
 def _estimate_tokens(text: str) -> int:
@@ -111,6 +114,7 @@ def build_system_prompt(
     directions: list[str] | None = None,
     writers: dict[str, str] | None = None,
     kinds: dict[str, str] | None = None,
+    cast_note: str = "",
 ) -> str:
     """Everything that stays the same from turn to turn, so the server can cache it.
 
@@ -119,7 +123,9 @@ def build_system_prompt(
     answers to. `style` says how far the notes bind. `directions` are things
     the players said out of character about how to run the scene. `writers`
     maps a character to the person writing them. `kinds` maps a species in
-    this scene to the notes on it.
+    this scene to the notes on it. `cast_note`, when given, stands where the
+    cast's sheets would: the sheets are then given in the scene (rp.stream),
+    and this prompt is the same whoever is in it.
     """
     parts = [
         "You are the roleplay partner on a Discord server. You give voice to the "
@@ -145,7 +151,9 @@ def build_system_prompt(
     if scene_world and scene_world_notes.strip():
         parts.append(f"## Notes on this world: {scene_world}\n{_embed(scene_world_notes)}")
 
-    if cast:
+    if cast_note:
+        parts.append(cast_note)
+    elif cast:
         parts.append("## Characters you can voice")
         for name, sheet in cast.items():
             others = (also_known or {}).get(name)
@@ -206,6 +214,7 @@ def build_messages(
     length: LengthPlan,
     lead: str = "",
     ctx_size: int = 8192,
+    voices: list[str] | None = None,
 ) -> list[Message]:
     """Turn scene history into alternating chat turns that fit the context window."""
     budget = ctx_size - _estimate_tokens(system_prompt) - length.max_tokens - 200
@@ -221,7 +230,7 @@ def build_messages(
     messages: list[Message] = [{"role": "system", "content": system_prompt}]
     for msg in kept:
         role = "assistant" if msg.is_bot else "user"
-        content = f"{msg.author}: {msg.text}"
+        content = msg.text if msg.note else f"{msg.author}: {msg.text}"
         # Many chat templates require strict user/assistant alternation.
         if messages[-1]["role"] == role:
             messages[-1]["content"] += "\n\n" + content
@@ -230,11 +239,13 @@ def build_messages(
 
     if len(messages) == 1 or messages[1]["role"] != "user":
         messages.insert(1, {"role": "user", "content": "[The scene is already under way.]"})
+    # Said at the end, where it costs nothing to change from turn to turn.
+    yours = f" Yours to voice now: {', '.join(voices)}." if voices else ""
     if lead:
-        note = f'[Next turn: {lead}. Begin with "{lead}:". {length.instruction}]'
+        note = f'[Next turn: {lead}. Begin with "{lead}:".{yours} {length.instruction}]'
     else:
         note = (
-            "[Next turn: choose who responds. Begin with their name and a colon. "
+            f"[Next turn: choose who responds. Begin with their name and a colon.{yours} "
             f"{length.instruction}]"
         )
     if messages[-1]["role"] == "user":

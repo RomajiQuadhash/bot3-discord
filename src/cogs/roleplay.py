@@ -36,6 +36,10 @@ from rp.prompt import (
     split_speaker,
     stop_sequences,
 )
+from rp.stream import (
+    CAST_IN_STREAM, IN_PREFIX, IN_STREAM, Entry, SceneStream, Summaries, fits, note_for, place, summarise,
+    summary_key, window,
+)
 from services.llm import GenParams
 from settings import resolve_path
 
@@ -97,6 +101,10 @@ PLAYER_NOTE = (
     "post as the player's character{who}, in answer to what has just happened: what they do and say next. Write "
     "only for that character{others}. Move the scene forward, and do not end it."
 )
+# A sheet the model could not be trusted to summarise: the cut sheet is used, and it is not asked again.
+UNUSABLE = "-"
+# Seconds after a reply before a slow model is asked for a summary it owes.
+SUMMARY_WAIT = 5
 MAX_FEEDBACK = 1500
 
 
@@ -738,9 +746,13 @@ class Roleplay(commands.GroupCog, name="rp"):
             if line and (private or self.bot.user in getattr(msg, "mentions", []) or ooc.mentions_bot(line, bot_names)):
                 directions.append(f"{msg.author.display_name}: {line[:DIRECTION_CHARS]}")
 
+        # With the notes placed in the scene, old messages are let go a block
+        # at a time (rp.stream.window), so more than the scene's usual length
+        # is read back here.
+        limit = rp.history_messages + (2 * rp.stream_block if self._notes_in_scene() else 0)
         reading = (
-            channel.history(limit=rp.history_messages, before=discord.Object(id=before))
-            if before else channel.history(limit=rp.history_messages)
+            channel.history(limit=limit, before=discord.Object(id=before))
+            if before else channel.history(limit=limit)
         )
         async for msg in reading:
             if settings.scene_after and msg.id <= settings.scene_after:
@@ -763,7 +775,7 @@ class Roleplay(commands.GroupCog, name="rp"):
                 voice, text = self._voice_and_text(msg)
                 # Consecutive chunks of one long reply read as a single turn.
                 # A post written as the player's side of an autoplay scene is the player's.
-                history.append(SceneMessage(voice, text, not self.docs.was_played(msg.id)))
+                history.append(SceneMessage(voice, text, not self.docs.was_played(msg.id), msg.id))
                 continue
             if msg.author.bot and msg.webhook_id is None:
                 continue
@@ -780,7 +792,7 @@ class Roleplay(commands.GroupCog, name="rp"):
                     # follows the marker opens it, and nothing from before
                     # the break belongs to it.
                     if switched:
-                        history.append(SceneMessage(msg.author.display_name, switched, False))
+                        history.append(SceneMessage(msg.author.display_name, switched, False, msg.id))
                     before_scene = True
                     continue
                 mode = "rp"  # older than a pause: the roleplay that was paused
@@ -796,9 +808,9 @@ class Roleplay(commands.GroupCog, name="rp"):
                 if latest_ooc is None:
                     latest_ooc = not opening
                 if opening:
-                    history.append(SceneMessage(msg.author.display_name, opening, False))
+                    history.append(SceneMessage(msg.author.display_name, opening, False, msg.id))
                 break
-            history.append(SceneMessage(msg.author.display_name, text, False))
+            history.append(SceneMessage(msg.author.display_name, text, False, msg.id))
             if latest_ooc is None:
                 latest_ooc = False
 
@@ -888,7 +900,7 @@ class Roleplay(commands.GroupCog, name="rp"):
             if as_player:
                 casting = self._players_side(casting, history, settings)
                 # From the player's chair, the bot's posts are the other person's.
-                history = [SceneMessage(m.author, m.text, not m.is_bot) for m in history]
+                history = [SceneMessage(m.author, m.text, not m.is_bot, m.id) for m in history]
             named_theirs = private and settings.scene_auto and bool(settings.reserved) and not as_player
             if (opening or named_theirs) and casting.written:
                 # A setup says what characters are doing without playing them:
@@ -939,7 +951,13 @@ class Roleplay(commands.GroupCog, name="rp"):
                 return brief_sheet(full, limit) if style == LOOSE else full[:limit]
 
             world_chars = {FREEFORM: 0, LOOSE: rp.loose_world_chars}.get(style, rp.world_chars)
-            cast = {name: sheet(name, i == 0) for i, name in enumerate(casting.cast)}
+            # Where the notes are placed in the scene, the system prompt holds
+            # no sheet, and is the same whoever speaks.
+            in_scene = self._notes_in_scene() and style != FREEFORM
+            stream = None
+            if in_scene:
+                history, stream = await self._scene_with_notes(channel, history, casting, also, open_here, style)
+            cast = {} if in_scene else {name: sheet(name, i == 0) for i, name in enumerate(casting.cast)}
             # A channel's world is its channel group. A direct message has
             # none, unless the person set one for the scene.
             scene_world = self.bot.world_of(channel) or (
@@ -969,6 +987,7 @@ class Roleplay(commands.GroupCog, name="rp"):
                         if self.docs.character_sheet(n)
                     ][:2]
                 },
+                cast_note=CAST_IN_STREAM if in_scene else "",
             )
             if opening:
                 system += "\n\n" + OPENING_NOTE
@@ -983,8 +1002,21 @@ class Roleplay(commands.GroupCog, name="rp"):
             # Plan once to see the prompt, ask how much can be written in the
             # time left after reading it, then plan again within that budget.
             ctx_size = self.cfg.llama.ctx_size
+            voices = casting.cast if in_scene else None
+            if stream is not None:
+                # Too long for the model: let go of a block of old messages, as
+                # the scene's own growth would, and never one message at a time.
+                first_plan = plan_length(length, partner_texts)
+                while len(history) > rp.stream_block and not fits(
+                    system, place(history, stream.entries), first_plan.max_tokens, ctx_size
+                ):
+                    history = history[rp.stream_block:]
+                    stream.start = next((m.id for m in history if m.id), 0)
+                    self._let_go(stream, history, casting)
+                self.docs.save_scene_stream(channel.id, stream.dump())
+                history = place(history, stream.entries)
             draft = build_messages(
-                system, history, plan_length(length, partner_texts), casting.lead, ctx_size
+                system, history, plan_length(length, partner_texts), casting.lead, ctx_size, voices
             )
             budget = self.bot.llm.pace.budget_tokens(draft, self.cfg.llm.max_seconds)
             if budget is not None:
@@ -992,7 +1024,7 @@ class Roleplay(commands.GroupCog, name="rp"):
                 # reply of usable size beats a late fragment.
                 budget = max(budget, rp.min_reply_tokens)
             plan = plan_length(length, partner_texts, budget)
-            messages = build_messages(system, history, plan, casting.lead, ctx_size)
+            messages = build_messages(system, history, plan, casting.lead, ctx_size, voices)
             sampling = self.cfg.sampling
             stops = stop_sequences(casting.players, casting.cast, casting.lead)
             async with channel.typing():
@@ -1027,6 +1059,101 @@ class Roleplay(commands.GroupCog, name="rp"):
             self.logger.warning("Dropped a reply written as a player or a player's character")
             return None
         return Draft(speaker, text, result, casting, plan, as_player)
+
+    # --- notes placed in the scene (rp.stream) -------------------------------------
+    def _notes_in_scene(self) -> bool:
+        return getattr(self.cfg.rp, "sheets", IN_PREFIX) == IN_STREAM
+
+    @staticmethod
+    def _let_go(stream: SceneStream, history: list[SceneMessage], casting: Casting) -> None:
+        """After the scene has been cut back: drop the notes on characters who went with what was cut.
+
+        Notes on someone still in the cast stay, at the top of what is left.
+        """
+        here = {m.id for m in history if m.id}
+        stream.entries = [e for e in stream.entries if e.before in here or e.name in casting.cast]
+
+    async def _scene_with_notes(
+        self, channel, history: list[SceneMessage], casting: Casting, also: dict, open_here: bool, style: str
+    ) -> tuple[list[SceneMessage], SceneStream]:
+        """The messages to give the model, and what has been placed among them, with this reply's cast added.
+
+        A character new to the scene gets their notes in front of the latest
+        message. Everyone else's stay exactly where and as they were.
+        """
+        rp = self.cfg.rp
+        stream = SceneStream.load(self.docs.scene_stream(channel.id))
+        kept, start = window(history, stream.start, rp.history_messages, rp.stream_block)
+        if start != stream.start:
+            stream.start = start
+            self._let_go(stream, kept, casting)
+        latest = next((m.id for m in reversed(kept) if m.id), 0)
+        for name in casting.cast:
+            if not stream.has(name):
+                notes = await self._short_notes(name, open_here, style)
+                others = [old for old, sheet in also.items() if sheet == name]
+                stream.entries.append(Entry(name, latest, note_for(name, notes, others)))
+        spare = [e for e in stream.entries if e.name not in casting.cast]
+        for entry in spare[: max(len(stream.entries) - rp.stream_max_sheets, 0)]:
+            stream.entries.remove(entry)
+        return kept, stream
+
+    async def _short_notes(self, name: str, open_here: bool, style: str) -> str:
+        """What is placed in the scene about a character: a summary of their sheet, or the sheet cut to size.
+
+        A summary is made once and kept until the sheet changes. A fast
+        model makes it on the spot. A slow one is not made to: the scene gets
+        the cut sheet now, and the summary is made once the reply is out, for
+        the next scene this character is in.
+        """
+        rp = self.cfg.rp
+        full = content.visible(self.docs.character_sheet(name), open_here)
+        if not full.strip():
+            return ""
+
+        def cut_to(limit: int) -> str:
+            return brief_sheet(full, limit) if style == LOOSE else full[:limit]
+
+        source, words = cut_to(rp.sheet_chars), rp.stream_summary_words
+        if not words or len(source) <= rp.stream_sheet_chars:
+            return cut_to(rp.stream_sheet_chars)
+        key, kept = summary_key(name, source, words), Summaries(self.docs.root)
+        summary = kept.get(key)
+        if summary:
+            return cut_to(rp.stream_sheet_chars) if summary == UNUSABLE else summary
+        speed = getattr(getattr(self.bot.llm, "pace", None), "write_tps", None)
+        fast = speed >= rp.stream_summary_inline_tps if speed else self.cfg.llm.backend != "local"
+        if not fast:
+            self._summarise_later(name, source, words, key)
+            return cut_to(rp.stream_sheet_chars)
+        try:
+            summary = await summarise(self.bot.llm, name, source, words)
+        except Exception:
+            self.logger.warning("Could not summarise a sheet; the cut sheet is used")
+            return cut_to(rp.stream_sheet_chars)
+        kept.put(key, summary or UNUSABLE)
+        return summary or cut_to(rp.stream_sheet_chars)
+
+    def _summarise_later(self, name: str, source: str, words: int, key: str) -> None:
+        due = self.__dict__.setdefault("_summaries_due", {})
+        if key in due:
+            return
+
+        async def work() -> None:
+            try:
+                await asyncio.sleep(SUMMARY_WAIT)
+                idle = getattr(self.bot, "replies_idle", None)
+                if idle is not None:
+                    await idle.wait()
+                async with self.bot.llm_lock:
+                    summary = await summarise(self.bot.llm, name, source, words)
+                Summaries(self.docs.root).put(key, summary or UNUSABLE)
+            except Exception:
+                self.logger.warning("Could not summarise a sheet in the background; it is tried again another time")
+            finally:
+                due.pop(key, None)
+
+        due[key] = asyncio.create_task(work())
 
     def _chunks(self, speaker: str, text: str) -> list[str]:
         """A reply as the messages it is posted in: Discord takes only so much in one."""
