@@ -400,7 +400,11 @@ system prompt: the speaker's at `sheet_chars`, the others at
 `other_sheet_chars`. A model server keeps what it has already read and only
 reads what is new, but only while everything before the new part is
 unchanged. Each time the speaker changes or someone joins, the sheets
-change, and the whole scene is read again.
+change, and the scene is read again from there. (llama-server keeps the last
+few prompts it was given and goes back to one a new request continues, so a
+scene that alternates between two speakers is not read afresh each time,
+only on each speaker's first turn. A hosted model's cached prefix has no
+such memory.)
 
 `"stream"` is on trial. The system prompt names no character. A character's
 notes are placed in the scene, once, in front of the message at which they
@@ -424,8 +428,10 @@ A reply then only adds to what the model has read.
 - What was placed in each channel's scene is in `state/scene-streams.json`.
 
 What still makes the model read everything again: a block of old messages
-being let go, a change to the directions or the players, and every post of
-an autoplay scene, where the two sides are written from different prompts.
+being let go, and a change to the directions or the players. An autoplay
+scene is written from two prompts, one for each side; llama-server keeps
+both and goes back and forth between them, so only the first post of each
+side is read in full.
 
 To try it, set it in `settings.local.toml` and restart:
 

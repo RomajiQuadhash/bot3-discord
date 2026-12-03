@@ -173,3 +173,23 @@ def test_the_usual_layout_is_untouched(docs, sheet):
         await say(cog, Channel(1), "Wren, is the lamp lit?")
         assert "Gull Rock" in model.system and "[Notes on" not in flat(model.prompts[-1]) and "Yours to voice" not in model.prompts[-1][-1]["content"]
     run(go())
+
+
+# --- what the model server still has in hand -----------------------------------------------------
+def test_the_time_budget_knows_the_server_goes_back_to_an_earlier_prompt():
+    from services.llm import Pace
+
+    def prompt(side, turns):
+        return [{"role": "system", "content": f"The {side} side. " + "Setting. " * 400},
+                {"role": "user", "content": " ".join(f"Turn {n}." for n in range(turns))}]
+
+    pace = Pace()
+    pace.write_tps, pace.read_tps = 5.0, 100.0
+    done = GenResult("ok", 5.0, 0, 0, "stop", "fake", "fake-model")
+    fresh = pace.budget_tokens(prompt("bot's", 1), 45)
+    pace.record(prompt("bot's", 1), done)
+    pace.record(prompt("player's", 2), done)
+    # Back to the first side: only what is new since its last turn has to be read.
+    assert pace.budget_tokens(prompt("bot's", 3), 45) > fresh + 40
+    pace.record(prompt("bot's", 3), done)
+    assert len(pace._cached_prompts) == 2, "a prompt that was carried on is not kept twice"

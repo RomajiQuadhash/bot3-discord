@@ -50,13 +50,21 @@ class Pace:
     Reading matters as much as writing on slow hardware: the server caches the
     previous prompt, so a reply in the same scene only reads what is new, while
     the first reply after a change of scene reads everything.
+
+    llama-server also keeps the prompts before the last one (its --cache-ram
+    store) and goes back to whichever a new request continues. A scene the
+    bot writes both sides of alternates between two prompts, and each is
+    picked up where it was left, so the last few prompts are remembered here
+    and not only the latest.
     """
+
+    REMEMBERED = 4
 
     def __init__(self) -> None:
         self.write_tps: float | None = None
         self.read_tps: float | None = None
         self.chars_per_token = 3.5
-        self._cached_prompt = ""
+        self._cached_prompts: list[str] = []
 
     @staticmethod
     def _flatten(messages: list[Message]) -> str:
@@ -72,17 +80,22 @@ class Pace:
             return None
         text = self._flatten(messages)
         shared = 0
-        for a, b in zip(text, self._cached_prompt):
-            if a != b:
-                break
-            shared += 1
+        for cached in self._cached_prompts:
+            same = 0
+            for a, b in zip(text, cached):
+                if a != b:
+                    break
+                same += 1
+            shared = max(shared, same)
         unread_tokens = (len(text) - shared) / self.chars_per_token
         read_seconds = unread_tokens / self.read_tps if self.read_tps else 6.0
         return max(int(self.write_tps * (max_seconds - read_seconds - 1.0)), 0)
 
     def record(self, messages: list[Message], result: GenResult) -> None:
         text = self._flatten(messages)
-        self._cached_prompt = text
+        # A prompt this one continues is replaced by it, as it is on the server.
+        kept = [cached for cached in self._cached_prompts if not text.startswith(cached)]
+        self._cached_prompts = [*kept, text][-self.REMEMBERED:]
         if result.prompt_tokens:
             self.chars_per_token = len(text) / result.prompt_tokens
         if result.tokens_per_second and result.completion_tokens >= 16:
