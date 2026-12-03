@@ -455,3 +455,28 @@ def test_autoplay_is_the_owners_and_for_direct_messages(docs, notes_on_file):
         await cog._auto[6]
         assert "2 posts (the most at a time is 2)" in dm.sent[0] and len(model.prompts) == 2
     run(go())
+
+
+# --- whose notes get the room, before anyone has been played -----------------------------------------
+def test_an_opening_shares_the_room_for_notes_and_opens_with_a_character_the_setup_tells_of(docs, notes_on_file, sheet):
+    def notes_given(system, name):
+        section = system.split(f"### {name}\n", 1)[1].split("\n#", 1)[0]
+        return section.count("fact number")
+
+    async def go():
+        # A place that ended up with a character sheet, and is named first in the setup.
+        for name in ("Wren", "Harbour Steps"):
+            sheet(name, **{CANON_NOTES: "\n".join(f"- {name} fact number {n:03d} is on file here." for n in range(400))})
+        cog, model = make_roleplay(docs)
+        channel = Channel(1)
+        await rpc.Roleplay.propose.callback(
+            cog, Interaction(channel), setup="Harbour Steps, at night. Wren finds a stranger at the door.\nI will play Rook.")
+        await cog._waiting[channel.id]
+        assert channel.sent[-1].startswith("**Wren**"), "the character the setup tells of opens, not the first name in it"
+        wren, place = notes_given(model.system, "Wren"), notes_given(model.system, "Harbour Steps")
+        assert place and wren < place * 1.5, "the same room each (the longer name fits fewer lines): nobody has been played yet, so neither sheet is cut short for the other"
+
+        # Once the scene is under way the speaker is known, and gets the larger share again.
+        await say(cog, channel, "Rook knocks twice. \"Wren, open up.\"")
+        assert notes_given(model.system, "Wren") > wren and "### Harbour Steps" not in model.system
+    run(go())

@@ -130,6 +130,9 @@ name_tag = true
 # scene has to read the whole prompt and can overrun; it still gets this much.
 min_reply_tokens = 90
 # Character limits on what goes into the prompt.
+# The speaker's sheet gets sheet_chars and each other character in the scene
+# other_sheet_chars. For the first post of a scene, where who speaks is a
+# guess from the names in one message, the same total is shared out equally.
 sheet_chars = 6000
 world_chars = 4000
 other_sheet_chars = 1200

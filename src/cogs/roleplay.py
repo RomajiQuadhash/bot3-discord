@@ -900,6 +900,19 @@ class Roleplay(commands.GroupCog, name="rp"):
                     casting, cast=list(dict.fromkeys([*casting.cast, *back]))[: rp.max_cast],
                     players=[name for name in casting.players if name not in back], written={},
                 )
+                if opening and back and casting.reason == "named in the message":
+                    # A setup speaks to nobody. The first name in it may be a
+                    # place or a passer-by; a character it tells of is the
+                    # better one to open with.
+                    casting = replace(
+                        casting, lead=back[0], reason="told of in the setup",
+                        cast=list(dict.fromkeys([back[0], *casting.cast]))[: rp.max_cast],
+                    )
+            # Before anyone has been played, who speaks is a guess from the
+            # names in one post, and a name in it may turn out to be the other
+            # person's character. The room for notes is then shared out
+            # equally, not spent on the first name.
+            guessed = opening or (not bot_turns and casting.reason == "named in the message")
 
             # Only now is the model needed. Announce the reply first, so that
             # background note-taking gives up the model, then wait for it.
@@ -917,9 +930,13 @@ class Roleplay(commands.GroupCog, name="rp"):
                 if style == FREEFORM:
                     return ""
                 full = content.visible(self.docs.character_sheet(name), open_here)
-                if style == LOOSE:
-                    return brief_sheet(full, rp.loose_sheet_chars if lead else rp.loose_other_chars)
-                return full[: rp.sheet_chars if lead else rp.other_sheet_chars]
+                most, least = (
+                    (rp.loose_sheet_chars, rp.loose_other_chars) if style == LOOSE else (rp.sheet_chars, rp.other_sheet_chars)
+                )
+                limit = most if lead else least
+                if guessed and len(casting.cast) > 1 and name in casting.cast:
+                    limit = (most + least * (len(casting.cast) - 1)) // len(casting.cast)
+                return brief_sheet(full, limit) if style == LOOSE else full[:limit]
 
             world_chars = {FREEFORM: 0, LOOSE: rp.loose_world_chars}.get(style, rp.world_chars)
             cast = {name: sheet(name, i == 0) for i, name in enumerate(casting.cast)}
