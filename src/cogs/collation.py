@@ -50,6 +50,7 @@ from settings import resolve_path
 # A job asked for from the command line, with tools/rebuild_notes.py: what was
 # asked, and how it is going. The bot reads Discord; the tool only asks.
 TOOL_REQUEST = "tool-request.json"
+OFF = "Note taking is switched off for this run (collate.enabled = false), so nothing was read."
 NAME_LISTS = ("aliases.json", "words.json", "people.json", "players.json")
 
 
@@ -97,7 +98,18 @@ class Collation(commands.Cog):
         # A channel listed as canon is never also read as roleplay.
         return {"canon": canon, "lore": [c for c in lore if c not in canon]}
 
+    @property
+    def off(self) -> bool:
+        """Whether note taking is switched off for this run, with collate.enabled = false."""
+        return not getattr(getattr(self, "cfg", None), "enabled", True)
+
     async def cog_load(self) -> None:
+        if self.off:
+            # No reading on a timer and no jobs from the command line. The
+            # checkpoints stay where they are, so the next run with note
+            # taking on picks up everything posted in between.
+            self.logger.warning("Note taking is switched off (collate.enabled = false): nothing is read for the notes")
+            return
         if self.cfg.interval_minutes > 0:
             self.periodic.change_interval(minutes=self.cfg.interval_minutes)
             self.periodic.start()
@@ -133,7 +145,7 @@ class Collation(commands.Cog):
         carries on from its last finished batch.
         """
         path = self.docs.root / "state" / TOOL_REQUEST
-        if not path.exists() or self._running.locked():
+        if self.off or not path.exists() or self._running.locked():
             return ""
         request = json.loads(path.read_text(encoding="utf-8"))
         if request.get("state") not in ("waiting", "running"):
@@ -230,6 +242,8 @@ class Collation(commands.Cog):
     @commands.Cog.listener()
     async def on_configured_server_joined(self) -> None:
         # Invited after start-up: do the catch-up read now rather than at the next tick.
+        if self.off:
+            return
         try:
             await self.run()
         except Exception:
@@ -401,6 +415,10 @@ class Collation(commands.Cog):
         take minutes on slow hardware. If a reply comes due meanwhile, the work
         is abandoned (nothing has been saved for it yet) and started again after.
         """
+        if self.off:
+            # Every job that reads for the notes comes through here, so
+            # nothing reaches the model by a way the checks above missed.
+            raise RuntimeError(OFF)
         if self._notes_elsewhere():
             # Another machine does this work. The model here stays free for
             # replies throughout, and Folding@home is left running.
@@ -423,6 +441,8 @@ class Collation(commands.Cog):
 
     # --- the run ------------------------------------------------------------
     async def run(self) -> str:
+        if self.off:
+            return OFF
         if self._running.locked():
             return "A collation run is already in progress."
         async with self._running:
@@ -519,6 +539,8 @@ class Collation(commands.Cog):
         Runs after a read, never instead of one. Only the channels with a
         changed rule are read again; everything else is left as it is.
         """
+        if self.off:
+            return ""
         rules = self.rules.load()
         applied_path = self.docs.root / "state" / "rules-applied.json"
         applied = json.loads(applied_path.read_text(encoding="utf-8")) if applied_path.exists() else {}

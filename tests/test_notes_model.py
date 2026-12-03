@@ -114,3 +114,4 @@ def test_status_says_which_model_takes_the_notes_when_it_is_another(docs):
     assert "Notes are taken" not in status.render(facts)
     text = status.render({**facts, "notes_model": "big-model"})
     assert "Model: model.gguf, writing at 6.8 tokens/s. Notes are taken by big-model, on a server of its own. Keeping" in text
+    assert "Note taking is switched off for this run. Keeping" in status.render({**facts, "notes_off": True})

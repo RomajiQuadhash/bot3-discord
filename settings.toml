@@ -7,7 +7,10 @@
 # "local" runs llama.cpp on this machine and is the default.
 # "deepseek" is an opt-in fallback for when local speed is not good enough:
 # it needs DEEPSEEK_API_KEY in .env, and it sends every prompt, including the
-# server messages the bot reads, to DeepSeek's API.
+# server messages the bot reads, to DeepSeek's API. To keep the reading for
+# the notes away from it, set collate.enabled = false for that run.
+# To try it without changing this file, put the [llm] line in
+# settings.local.toml and take it out again after.
 backend = "local"
 # Upper bound on how long one reply may take to generate, in seconds.
 max_seconds = 45
@@ -178,6 +181,13 @@ autoplay_max_messages = 20
 shared_names = []
 
 [collate]
+# false runs the bot with note taking off: it reads nothing for its notes,
+# on a timer or when asked, and starts no rebuild. Replies go on as usual
+# from the notes it already has. Meant for a short run on a model that
+# should not be sent the server's channels, such as a trial of
+# llm.backend = "deepseek". Nothing is lost: with this back to true, the
+# next read picks up everything posted in between.
+enabled = true
 # A name such as "Ada and Bram" is taken to be two characters: notes are filed
 # under each, and a sheet under the joint name is split up. List here, exactly
 # as written, any name with "and", "&" or "+" in it that is one character.

@@ -149,3 +149,33 @@ def test_a_model_named_for_the_job_is_used_for_it_and_put_away_after(docs):
         after = request_on_file(docs)
         assert after["state"] == "failed" and "the server went away" in after["summary"] and cog.bot.notes_llm is usual
     run(go())
+
+
+# --- a run with note taking off --------------------------------------------------------------
+def test_with_note_taking_off_nothing_is_read_and_no_job_starts(docs):
+    async def go():
+        cog = bot_side(docs)
+        cog.cfg = SimpleNamespace(enabled=False, interval_minutes=30)
+        assert cog.off
+        path = docs.root / "state" / "tool-request.json"
+        path.write_text(json.dumps({"job": "everything", "state": "waiting"}), encoding="utf-8")
+        assert await cog.run_tool_request() == "" and cog.done == []
+        assert request_on_file(docs)["state"] == "waiting", "it is still there for a run with note taking on"
+        assert "switched off" in await cog.run() and await cog.apply_rule_changes() == ""
+        await cog.cog_load()
+        assert not cog.periodic.is_running() and not hasattr(cog, "_tool_watch")
+
+        async def work():
+            raise AssertionError("the model was asked to read for the notes")
+
+        try:
+            await cog._politely(work)
+        except RuntimeError as exc:
+            assert "switched off" in str(exc)
+        else:
+            raise AssertionError("a job got through to the model")
+
+        # Left out of the settings, as in a settings file from before this, note taking is on.
+        cog.cfg = SimpleNamespace(interval_minutes=30)
+        assert not cog.off
+    run(go())

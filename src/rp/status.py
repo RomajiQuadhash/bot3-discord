@@ -118,6 +118,7 @@ def render(facts: dict) -> str:
         f"**Bot status** at {clock}",
         f"Running for {duration(now - facts['started'])}. Model: {facts['model']}, {speed}. "
         + (f"Notes are taken by {facts['notes_model']}, on a server of its own. " if facts.get("notes_model") else "")
+        + ("Note taking is switched off for this run. " if facts.get("notes_off") else "")
         + f"Keeping the PC awake: {'yes' if facts['keep_awake'] else 'no'}.",
     ]
 

@@ -142,6 +142,29 @@ Both need a restart and are covered in [DEVELOPMENT.md](DEVELOPMENT.md).
 After updating, record the new version with `/add-version` so that
 `/version` reports it.
 
+### A short run on a hosted model, with note taking off
+
+To try the hosted fallback without changing `settings.toml`, and without
+sending it the channels the bot reads for its notes, add this to
+`settings.local.toml` and restart:
+
+```toml
+[llm]
+backend = "deepseek"
+
+[collate]
+enabled = false
+```
+
+With `collate.enabled = false` the bot reads nothing for its notes, on a
+timer or when asked, and starts no rebuild; `/status` says so. Replies go
+on from the notes it has, so a reply still sends the scene and the
+characters' notes to the hosted model. Take the lines out and restart to go
+back: the next read picks up everything posted in between.
+
+If the account has no credit, each reply fails and the log says
+`DeepSeek returned 402`. A `401` means the key in `.env` is wrong.
+
 ## Its notes, on disk
 
 The notes are plain Markdown in the docs folder and you can edit them in any

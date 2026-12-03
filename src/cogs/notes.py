@@ -354,7 +354,7 @@ class Notes(commands.GroupCog, name="notes"):
             return
         if action is not None:
             collation = self.bot.get_cog("Collation")
-            if collation is None:
+            if collation is None or (getattr(collation, "off", False) and action.value == "find"):
                 await i.response.send_message("-# Note-taking is not running, so I cannot do that now.", ephemeral=True)
             elif collation.busy_with():
                 await i.response.send_message(
@@ -418,7 +418,7 @@ class Notes(commands.GroupCog, name="notes"):
         if await self._denied(i):
             return
         collation = self.bot.get_cog("Collation")
-        if collation is None:
+        if collation is None or getattr(collation, "off", False):
             await i.response.send_message("-# Note-taking is not running, so I cannot do that now.", ephemeral=True)
             return
         if collation.busy_with():
