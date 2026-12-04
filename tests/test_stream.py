@@ -193,3 +193,38 @@ def test_the_time_budget_knows_the_server_goes_back_to_an_earlier_prompt():
     assert pace.budget_tokens(prompt("bot's", 3), 45) > fresh + 40
     pace.record(prompt("bot's", 3), done)
     assert len(pace._cached_prompts) == 2, "a prompt that was carried on is not kept twice"
+
+
+# --- the short versions made ahead of need ----------------------------------------------------------
+def test_long_sheets_get_their_short_versions_in_the_idle_time(docs, sheet):
+    import logging
+    from types import SimpleNamespace
+
+    import cogs.collation as collation_cog
+
+    async def go():
+        sheet("Wren", **{CANON_NOTES: LONG})
+        sheet("Moss", **{CANON_NOTES: "- Moss mends nets on the quay."})
+        model = Summing()
+        cog, _ = in_scene(docs, model)
+        notes = collation_cog.Collation.__new__(collation_cog.Collation)
+        notes.docs, notes.logger, notes._running, notes.bot = docs, logging.getLogger("test"), asyncio.Lock(), cog.bot
+        notes.cfg = SimpleNamespace(enabled=True)
+
+        async def at_once(make_work):
+            return await make_work()
+
+        notes._politely = at_once
+        assert "Wrote short versions of 1 of 1 long sheets." in await notes.summarise_sheets(), "the short sheet needs none"
+        assert model.summaries == 1 and await notes.summarise_sheets() == "", "and it is made once"
+
+        # The scene then has it from the first reply, slow model or not.
+        model.pace.write_tps = 6.0
+        await say(cog, Channel(1), "Wren, is the lamp lit?")
+        assert "She speaks little, and plainly." in flat(model.prompts[-1]) and model.summaries == 1
+
+        # Nothing is made for the usual layout.
+        cog.cfg.rp.sheets = "prefix"
+        sheet("Wren", **{CANON_NOTES: LONG + "\n- She keeps goats."})
+        assert await notes.summarise_sheets() == "" and model.summaries == 1
+    run(go())

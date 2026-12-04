@@ -41,6 +41,7 @@ from rp.content import RESTRICTED_TEXT
 from rp.docs import DocsStore
 from rp.progress import Progress, summary_line
 from rp.rules import ChannelRules, Rule, normalise
+from rp.stream import IN_STREAM, UNUSABLE, Summaries, summaries_owed, summarise
 from services.llm import LlamaCppBackend
 from settings import resolve_path
 
@@ -210,6 +211,7 @@ class Collation(commands.Cog):
             await self.fill_in_channels()
             await self.split_long_notes()
             await self.review_content()
+            await self.summarise_sheets()
             self._hold_back_descriptions()
         except Exception:
             self.logger.exception("Collation run failed")
@@ -1227,6 +1229,44 @@ class Collation(commands.Cog):
                 f"Finished checking my notes for restricted content. {summary} Each one is listed in "
                 "tidy-report.md, and a mark can be lifted with /notes restrict."
             )
+        return summary
+
+    async def summarise_sheets(self) -> str:
+        """Write the short version of every long sheet that has none, for the layout that places notes in a scene.
+
+        A scene gives a long sheet as a summary where there is one, and cut
+        to size where there is not. A slow model cannot make one while a
+        reply waits, so they are made here, in the idle time, ahead of need:
+        after each read, for the sheets that are new or have changed. Each
+        gives way to a reply like any other note-taking.
+        """
+        rp = self.bot.settings.rp
+        if getattr(rp, "sheets", "") != IN_STREAM:
+            return ""
+        from rp import content
+
+        kept = Summaries(self.docs.root)
+        sheets = {
+            name: [content.visible(sheet, False), content.visible(sheet, True)]
+            for name in self.docs.character_names()
+            if (sheet := self.docs.character_sheet(name)).strip()
+        }
+        owed = summaries_owed(sheets, rp.style, rp, kept)
+        if not owed:
+            return ""
+        async with self._running:
+            self._begin("Writing short versions of its long sheets")
+            made = 0
+            for done, (name, source, key) in enumerate(owed, 1):
+                summary = await self._politely(
+                    lambda name=name, source=source: summarise(self._notes_llm(), name, source, rp.stream_summary_words)
+                )
+                kept.put(key, summary or UNUSABLE)
+                made += bool(summary)
+                self._job_detail = f"{done} of {len(owed)} long sheets, {made} short versions kept."
+        summary = (f"Wrote short versions of {made} of {len(owed)} long sheets. "
+                   f"{len(owed) - made} could not be trusted and are cut to size as before.")
+        self.logger.info(summary)
         return summary
 
     async def split_long_notes(self) -> str:

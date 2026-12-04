@@ -30,7 +30,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from rp.prompt import NO_SHEET, SceneMessage, _embed, _estimate_tokens
+from rp.prompt import FREEFORM, LOOSE, NO_SHEET, SceneMessage, _embed, _estimate_tokens, brief_sheet
 
 IN_STREAM = "stream"
 IN_PREFIX = "prefix"
@@ -136,6 +136,36 @@ what they can do, and the people and places that matter to them.
 - Leave out the history of how something came about unless the character would bring it up.
 - Plain short lines, each beginning with "- ". No heading, no introduction, no closing remark.
 - At most {words} words."""
+
+
+# A sheet the model could not be trusted to summarise: the cut sheet is used, and it is not asked again.
+UNUSABLE = "-"
+
+
+def summary_source(visible: str, style: str, sheet_chars: int) -> str:
+    """What a summary is made from: as much of the sheet as the play style reads, up to `sheet_chars`."""
+    return brief_sheet(visible, sheet_chars) if style == LOOSE else visible[:sheet_chars]
+
+
+def summaries_owed(sheets: dict[str, list[str]], style: str, rp, kept: "Summaries") -> list[tuple[str, str, str]]:
+    """The long sheets with no summary yet, as (name, what to summarise, key).
+
+    `sheets` maps each character to their sheet as it is given in each kind
+    of place (with and without the notes marked restricted). A sheet short
+    enough to be given whole needs none.
+    """
+    words = getattr(rp, "stream_summary_words", 0)
+    if not words or style == FREEFORM:
+        return []
+    owed, seen = [], set()
+    for name, versions in sheets.items():
+        for visible in versions:
+            source = summary_source(visible, style, rp.sheet_chars)
+            key = summary_key(name, source, words)
+            if len(source) > rp.stream_sheet_chars and key not in seen and not kept.get(key):
+                seen.add(key)
+                owed.append((name, source, key))
+    return owed
 
 
 def summary_key(name: str, text: str, words: int) -> str:

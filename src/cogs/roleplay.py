@@ -37,8 +37,8 @@ from rp.prompt import (
     stop_sequences,
 )
 from rp.stream import (
-    CAST_IN_STREAM, IN_PREFIX, IN_STREAM, Entry, SceneStream, Summaries, fits, note_for, place, summarise,
-    summary_key, window,
+    CAST_IN_STREAM, IN_PREFIX, IN_STREAM, UNUSABLE, Entry, SceneStream, Summaries, fits, note_for, place,
+    summarise, summary_key, summary_source, window,
 )
 from services.llm import GenParams
 from settings import resolve_path
@@ -101,8 +101,6 @@ PLAYER_NOTE = (
     "post as the player's character{who}, in answer to what has just happened: what they do and say next. Write "
     "only for that character{others}. Move the scene forward, and do not end it."
 )
-# A sheet the model could not be trusted to summarise: the cut sheet is used, and it is not asked again.
-UNUSABLE = "-"
 # Seconds after a reply before a slow model is asked for a summary it owes.
 SUMMARY_WAIT = 5
 MAX_FEEDBACK = 1500
@@ -1106,7 +1104,9 @@ class Roleplay(commands.GroupCog, name="rp"):
         A summary is made once and kept until the sheet changes. A fast
         model makes it on the spot. A slow one is not made to: the scene gets
         the cut sheet now, and the summary is made once the reply is out, for
-        the next scene this character is in.
+        the next scene this character is in. Between scenes the note-taking
+        side makes the ones still owed (Collation.summarise_sheets), so this
+        is only met for a sheet that changed since.
         """
         rp = self.cfg.rp
         full = content.visible(self.docs.character_sheet(name), open_here)
@@ -1116,7 +1116,7 @@ class Roleplay(commands.GroupCog, name="rp"):
         def cut_to(limit: int) -> str:
             return brief_sheet(full, limit) if style == LOOSE else full[:limit]
 
-        source, words = cut_to(rp.sheet_chars), rp.stream_summary_words
+        source, words = summary_source(full, style, rp.sheet_chars), rp.stream_summary_words
         if not words or len(source) <= rp.stream_sheet_chars:
             return cut_to(rp.stream_sheet_chars)
         key, kept = summary_key(name, source, words), Summaries(self.docs.root)

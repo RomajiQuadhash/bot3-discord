@@ -420,9 +420,12 @@ A reply then only adds to what the model has read.
   anything the sheet does not is thrown away, and the sheet is cut to
   `stream_sheet_chars` instead. A sheet already that short is given whole.
 - A fast model (`stream_summary_inline_tps`) makes a missing summary on the
-  spot. A slow one gives the cut sheet for this scene and makes the summary
-  after the reply, for next time; a reply that comes due in that half
-  minute waits for it.
+  spot. A slow one makes them ahead of need: after each routine read, in the
+  idle time, the bot writes the short version of every long sheet that has
+  none or has changed, giving way to replies as note taking does. `/status`
+  shows it while it runs. A sheet that changes and is needed before then is
+  cut to size for that scene.
+- Most sheets are short enough to be given whole, and get no summary.
 - Old messages are let go `stream_block` at a time, not one per reply, so
   the scene starts at the same message for several replies running.
 - What was placed in each channel's scene is in `state/scene-streams.json`.
