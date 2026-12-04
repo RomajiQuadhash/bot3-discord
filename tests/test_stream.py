@@ -254,3 +254,11 @@ def test_a_summary_draws_on_the_whole_sheet_and_the_cut_sheet_on_what_the_style_
         for task in cog._summaries_due.values():
             task.cancel()
     run(go())
+
+
+def test_a_capital_that_opens_a_sentence_or_a_label_is_not_taken_for_a_name():
+    from rp.stream import why_not
+
+    assert why_not("- Keeps the Gull Rock lighthouse. Often quiet.\n- **Manner:** Plain. *Rarely* smiles.", LONG, "Wren") == ""
+    assert why_not("- Keeps the lighthouse at Squid Village.", LONG, "Wren") == "a name the notes do not use"
+    assert why_not("", LONG, "Wren") == "empty" and why_not(LONG * 2, LONG, "Wren") == "not shorter"

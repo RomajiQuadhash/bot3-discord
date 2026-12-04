@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -178,22 +179,32 @@ def summary_key(name: str, text: str, words: int) -> str:
     return hashlib.sha256(f"{name}\n{words}\n{text}".encode("utf-8")).hexdigest()[:32]
 
 
-def acceptable(summary: str, source: str, name: str) -> bool:
-    """Whether a summary can stand in for the notes: it is shorter, and it names nothing they do not.
+def why_not(summary: str, source: str, name: str) -> str:
+    """Why a summary cannot stand in for the notes, in a word or two, or '' if it can.
 
-    A name the notes never use is the surest sign of something made up. A
-    word capitalised in the middle of a line is taken to be a name.
+    It has to be shorter than they are, and name nothing they do not. A
+    name the notes never use is the surest sign of something made up. A
+    capitalised word in the middle of a sentence is taken to be a name; one
+    that opens a sentence, a line or a quotation is only a capital.
     """
     summary = summary.strip()
-    if not summary or len(summary) >= len(source):
-        return False
+    if not summary:
+        return "empty"
+    if len(summary) >= len(source):
+        return "not shorter"
     known = set(re.findall(r"[^\W\d_]+", (source + " " + name).lower()))
-    for line in summary.splitlines():
-        words = re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)?", line)
-        for word in words[1:]:
-            if word[0].isupper() and len(word) > 2 and re.split(r"['’]", word.lower())[0] not in known:
-                return False
-    return True
+    for found in re.finditer(r"[^\W\d_]+(?:['\u2019][^\W\d_]+)?", summary):
+        word = found.group()
+        before = summary[: found.start()].rstrip(" \t")
+        if not word[0].isupper() or len(word) <= 2 or not before or not (before[-1].isalnum() or before[-1] in ",)"):
+            continue
+        if re.split(r"['\u2019]", word.lower())[0] not in known:
+            return "a name the notes do not use"
+    return ""
+
+
+def acceptable(summary: str, source: str, name: str) -> bool:
+    return not why_not(summary, source, name)
 
 
 class Summaries:
@@ -227,4 +238,8 @@ async def summarise(llm, name: str, text: str, words: int) -> str:
     summary = result.text.strip()
     if getattr(result, "truncated", False):
         summary = summary.rsplit("\n", 1)[0] if "\n" in summary else ""
-    return summary if acceptable(summary, text, name) else ""
+    refused = why_not(summary, text, name)
+    if refused:
+        # The reason, never the words: this log is read by more than the notes are.
+        logging.getLogger(__name__).info(f"A summary of a sheet was not kept: {refused}")
+    return "" if refused else summary
