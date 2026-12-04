@@ -30,7 +30,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from rp.prompt import FREEFORM, LOOSE, NO_SHEET, SceneMessage, _embed, _estimate_tokens, brief_sheet
+from rp.prompt import FREEFORM, NO_SHEET, SceneMessage, _embed, _estimate_tokens
 
 IN_STREAM = "stream"
 IN_PREFIX = "prefix"
@@ -132,6 +132,7 @@ that a writer needs in front of them to play that character in a scene.
 - Keep: who and what they are, how they look, how they speak and carry themselves, what they want, \
 what they can do, and the people and places that matter to them.
 - Use only what the notes say. Add nothing, guess nothing, and do not explain or soften anything.
+- The notes come in sections. "Owner's notes" are corrections by the person in charge: keep every one of them, and where another section disagrees with them, they are right. A description comes next. What was only "Observed in roleplay" is the least sure: keep what it adds, and drop it where it disagrees with the rest.
 - Keep every name exactly as the notes spell it.
 - Leave out the history of how something came about unless the character would bring it up.
 - Plain short lines, each beginning with "- ". No heading, no introduction, no closing remark.
@@ -143,8 +144,13 @@ UNUSABLE = "-"
 
 
 def summary_source(visible: str, style: str, sheet_chars: int) -> str:
-    """What a summary is made from: as much of the sheet as the play style reads, up to `sheet_chars`."""
-    return brief_sheet(visible, sheet_chars) if style == LOOSE else visible[:sheet_chars]
+    """What a summary is made from: the whole sheet, up to `sheet_chars`, whatever the play style.
+
+    The loose style gives a sheet without its full description and without
+    what was only seen in roleplay, to keep the prompt small. A summary is
+    small anyway, so it can draw on all of it.
+    """
+    return visible[:sheet_chars]
 
 
 def summaries_owed(sheets: dict[str, list[str]], style: str, rp, kept: "Summaries") -> list[tuple[str, str, str]]:

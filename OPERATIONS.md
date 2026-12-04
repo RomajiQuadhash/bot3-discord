@@ -414,7 +414,9 @@ A reply then only adds to what the model has read.
 
 - Every character gets the same room, so nothing depends on guessing who
   will speak.
-- The notes placed are a summary of the sheet, at most
+- The notes placed are a summary of the whole sheet (the description and
+  what was only seen in roleplay included, which the loose style otherwise
+  leaves out; the owner's notes outrank the rest), at most
   `stream_summary_words` words, made by the model once and kept in
   `state/sheet-summaries.json` until the sheet changes. A summary that names
   anything the sheet does not is thrown away, and the sheet is cut to

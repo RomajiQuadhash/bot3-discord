@@ -153,11 +153,13 @@ species_chars = 600
 #             character gets the same room, so there is no guessing who needs
 #             the larger sheet. On trial: see OPERATIONS.md.
 sheets = "prefix"
-# With "stream": the notes placed in the scene are a summary of the sheet (of
-# its first sheet_chars), at most this many words, made by the model once and
-# kept until the sheet changes. 0 for no summaries. A sheet that is not
-# longer than stream_sheet_chars is given as it is, and so is one whose
-# summary is not ready or could not be trusted, cut to that length.
+# With "stream": the notes placed in the scene are a summary of the whole
+# sheet (of its first sheet_chars: the description and what was seen in
+# roleplay included, whatever the play style), at most this many words, made
+# by the model once and kept until the sheet changes. 0 for no summaries. A
+# sheet that is not longer than stream_sheet_chars gets none, and is given as
+# the play style gives it. So is one whose summary is not ready or could not
+# be trusted, cut to that length.
 stream_summary_words = 130
 stream_sheet_chars = 1200
 # A model that writes at least this fast (tokens a second) makes a missing

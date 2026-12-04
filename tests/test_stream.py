@@ -228,3 +228,29 @@ def test_long_sheets_get_their_short_versions_in_the_idle_time(docs, sheet):
         sheet("Wren", **{CANON_NOTES: LONG + "\n- She keeps goats."})
         assert await notes.summarise_sheets() == "" and model.summaries == 1
     run(go())
+
+
+def test_a_summary_draws_on_the_whole_sheet_and_the_cut_sheet_on_what_the_style_reads(docs, sheet):
+    from types import SimpleNamespace
+
+    from rp.collate import OBSERVED, OWNER_NOTES
+    from rp.stream import SUMMARY_INSTRUCTIONS, Summaries, summaries_owed
+
+    seen = "\n".join(f"- Wren was seen on patrol {n:03d} checking the lamp oil at dusk." for n in range(40))
+    sheet("Wren", **{OWNER_NOTES: "- Wren is left-handed.", CANON_NOTES: SHORT, OBSERVED: seen})
+    rp = SimpleNamespace(stream_summary_words=130, stream_sheet_chars=1200, sheet_chars=6000)
+    owed = summaries_owed({"Wren": [docs.character_sheet("Wren")]}, "loose", rp, Summaries(docs.root))
+    assert len(owed) == 1, "long as a whole, though its short form is not"
+    assert "patrol 039" in owed[0][1] and "left-handed" in owed[0][1] and "Gull Rock" in owed[0][1]
+    assert "Owner's notes" in SUMMARY_INSTRUCTIONS and "Observed in roleplay" in SUMMARY_INSTRUCTIONS
+
+    async def go():
+        # With no summary yet, a slow model's scene gets what the loose style reads: not what was only seen.
+        cog, model = in_scene(docs, Summing())
+        model.pace.write_tps, rpc.SUMMARY_WAIT = 6.0, 3600
+        await say(cog, Channel(1), "Wren, is the lamp lit?")
+        placed = flat(model.prompts[-1])
+        assert "left-handed" in placed and "Gull Rock" in placed and "patrol" not in placed
+        for task in cog._summaries_due.values():
+            task.cancel()
+    run(go())
