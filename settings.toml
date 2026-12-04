@@ -143,16 +143,17 @@ other_sheet_chars = 1200
 max_species = 2
 species_chars = 600
 # Where the model is given the characters' notes.
-#   "prefix"  in the system prompt, before the scene: the speaker's sheet at
-#             sheet_chars, the others at other_sheet_chars. Who is in the
-#             scene and who speaks change from reply to reply, and each
-#             change makes the model read the whole scene again.
 #   "stream"  in the scene itself, once, in front of the message at which the
 #             character came in. A reply then only adds to what the model has
-#             read: quicker on a local model, cheaper on a hosted one. Every
-#             character gets the same room, so there is no guessing who needs
-#             the larger sheet. On trial: see OPERATIONS.md.
-sheets = "prefix"
+#             read. Every character gets the same room, so there is no
+#             guessing who needs the larger sheet, and a long sheet is given
+#             as a summary. The default since 1.0.
+#   "prefix"  the layout before 1.0: in the system prompt, before the scene,
+#             the speaker's sheet at sheet_chars and the others at
+#             other_sheet_chars, cut to size. Who is in the scene and who
+#             speaks change from reply to reply, and each change makes the
+#             model read the scene again.
+sheets = "stream"
 # With "stream": the notes placed in the scene are a summary of the whole
 # sheet (of its first sheet_chars: the description and what was seen in
 # roleplay included, whatever the play style), at most this many words, made

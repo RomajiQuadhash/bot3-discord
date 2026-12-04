@@ -395,7 +395,7 @@ Notes taken before this was added are not revisited.
 
 There are two layouts, chosen with `sheets` under `[rp]`.
 
-`"prefix"`, the default, puts the sheets of everyone in the scene in the
+`"prefix"`, the layout before 1.0, puts the sheets of everyone in the scene in the
 system prompt: the speaker's at `sheet_chars`, the others at
 `other_sheet_chars`. A model server keeps what it has already read and only
 reads what is new, but only while everything before the new part is
@@ -406,7 +406,7 @@ scene that alternates between two speakers is not read afresh each time,
 only on each speaker's first turn. A hosted model's cached prefix has no
 such memory.)
 
-`"stream"` is on trial. The system prompt names no character. A character's
+`"stream"` is the default. The system prompt names no character. A character's
 notes are placed in the scene, once, in front of the message at which they
 came in, and stay there exactly as they were, even if a note is taken on
 them meanwhile. The last line of each turn says who is the bot's to voice.
@@ -438,11 +438,11 @@ scene is written from two prompts, one for each side; llama-server keeps
 both and goes back and forth between them, so only the first post of each
 side is read in full.
 
-To try it, set it in `settings.local.toml` and restart:
+To go back to the old layout, set it in `settings.local.toml` and restart:
 
 ```toml
 [rp]
-sheets = "stream"
+sheets = "prefix"
 ```
 
 The bench plays each made-up scene both ways with

@@ -270,3 +270,9 @@ def test_a_plural_of_a_name_in_the_notes_is_not_a_made_up_name():
     notes = "- Wren keeps a Marsh Hound called Moss.\n- The Keepers of Gull Rock raised her.\n" * 20
     assert why_not("- Wren keeps Marsh Hounds.\n- Raised by a Keeper.", notes, "Wren") == ""
     assert why_not("- Wren keeps Marsh Dragons.", notes, "Wren") == "a name the notes do not use"
+
+
+def test_notes_in_the_scene_is_the_layout_the_bot_ships_with():
+    from conftest import default_settings
+
+    assert default_settings().rp.sheets == "stream"

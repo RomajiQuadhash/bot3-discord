@@ -106,6 +106,9 @@ def make_bot(docs, *, dm=True, allow_in=("age_restricted",), allowed_ids=(), mem
     settings.dm.enabled = dm
     settings.content.allow_restricted_in = list(allow_in)
     settings.rp.debounce_seconds = 0.01
+    # Most of these tests look for a sheet in the system prompt, where the layout before 1.0 puts it.
+    # The layout that places notes in the scene has its own tests, which ask for it.
+    settings.rp.sheets = "prefix"
     asked = []
 
     async def fetch_member(user_id):

@@ -200,8 +200,9 @@ async def main() -> None:
     parser.add_argument("--out", default="")
     parser.add_argument("--only", nargs="*", help="run only the candidates with these names")
     parser.add_argument(
-        "--sheets", choices=("prefix", "stream", "both"), default="prefix",
-        help="where the characters' notes go: the system prompt (the default), the scene itself, or each scene both ways",
+        "--sheets", choices=("prefix", "stream", "both"), default="",
+        help="where the characters' notes go: the system prompt, the scene itself, or each scene both ways. "
+             "Left out: as rp.sheets is set",
     )
     args = parser.parse_args()
 
@@ -219,7 +220,8 @@ async def main() -> None:
         out.write(f"Benchmark run {datetime.now():%Y-%m-%d %H:%M}. Time budget {settings.llm.max_seconds}s per reply.\n")
         for model in models:
             print(f"running {model['name']} ...", flush=True)
-            layouts = ("prefix", "stream") if args.sheets == "both" else (args.sheets,)
+            chosen = args.sheets or settings.rp.sheets
+            layouts = ("prefix", "stream") if chosen == "both" else (chosen,)
             rows += await run_model(model, Path(candidates["exe"]), data, settings, out, layouts)
             out.flush()
         if rows:
