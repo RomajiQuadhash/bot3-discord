@@ -198,7 +198,10 @@ def why_not(summary: str, source: str, name: str) -> str:
         before = summary[: found.start()].rstrip(" \t")
         if not word[0].isupper() or len(word) <= 2 or not before or not (before[-1].isalnum() or before[-1] in ",)"):
             continue
-        if re.split(r"['\u2019]", word.lower())[0] not in known:
+        stem = re.split(r"['\u2019]", word.lower())[0]
+        # "Marsh Hounds" where the notes say "Marsh Hound", and the other way about, is the same name.
+        forms = {stem, stem + "s", stem + "es", stem[:-1] if stem.endswith("s") else stem, stem[:-2] if stem.endswith("es") else stem}
+        if not forms & known:
             return "a name the notes do not use"
     return ""
 

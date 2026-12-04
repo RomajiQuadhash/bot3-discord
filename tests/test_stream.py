@@ -262,3 +262,11 @@ def test_a_capital_that_opens_a_sentence_or_a_label_is_not_taken_for_a_name():
     assert why_not("- Keeps the Gull Rock lighthouse. Often quiet.\n- **Manner:** Plain. *Rarely* smiles.", LONG, "Wren") == ""
     assert why_not("- Keeps the lighthouse at Squid Village.", LONG, "Wren") == "a name the notes do not use"
     assert why_not("", LONG, "Wren") == "empty" and why_not(LONG * 2, LONG, "Wren") == "not shorter"
+
+
+def test_a_plural_of_a_name_in_the_notes_is_not_a_made_up_name():
+    from rp.stream import why_not
+
+    notes = "- Wren keeps a Marsh Hound called Moss.\n- The Keepers of Gull Rock raised her.\n" * 20
+    assert why_not("- Wren keeps Marsh Hounds.\n- Raised by a Keeper.", notes, "Wren") == ""
+    assert why_not("- Wren keeps Marsh Dragons.", notes, "Wren") == "a name the notes do not use"
